@@ -22,8 +22,8 @@ export const CityDetailDrawer: React.FC<CityDetailDrawerProps> = ({
     }
   };
 
-  const openGoogleMaps = (lat: number, lng: number, label: string) => {
-    const url = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}&query_place_id=${encodeURIComponent(label)}`;
+  const openGoogleMaps = (lat: number, lng: number) => {
+    const url = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
@@ -218,7 +218,7 @@ export const CityDetailDrawer: React.FC<CityDetailDrawerProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => openGoogleMaps(city.lat, city.lng, city.name)}
+              onClick={() => openGoogleMaps(city.lat, city.lng)}
               className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] transition-colors cursor-pointer"
             >
               Directions ↗
@@ -240,3 +240,4 @@ export const CityDetailDrawer: React.FC<CityDetailDrawerProps> = ({
     </div>
   );
 };
+

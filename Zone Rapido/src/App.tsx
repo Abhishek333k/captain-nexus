@@ -113,18 +113,22 @@ export function App() {
 
   // Splash screen auto dismiss & 1st-timer welcome beta prompt
   useEffect(() => {
+    let welcomeTimer: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
       setIsInitialSplash(false);
       try {
         const hasSeenWelcome = localStorage.getItem('silenvault_welcome_beta_seen');
         if (!hasSeenWelcome) {
-          setTimeout(() => {
+          welcomeTimer = setTimeout(() => {
             setIsWelcomeBetaOpen(true);
           }, 400);
         }
       } catch {}
     }, 1200);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      if (welcomeTimer) clearTimeout(welcomeTimer);
+    };
   }, []);
 
   const handleCloseWelcomeBeta = () => {
@@ -221,10 +225,11 @@ export function App() {
       .sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0));
   }, [offices, searchedLocation, roadDistances]);
 
-  // When closest city changes or user selects a city, fetch its official municipal boundary
+  // When explicit city is selected or a location is searched, fetch its official municipal boundary
+  const targetBoundaryCityId = selectedCity?.id ?? (searchedLocation && rankedCities.length > 0 ? rankedCities[0].id : null);
+
   useEffect(() => {
-    // Only resolve target city if user explicitly clicked a city OR searched a location
-    const targetCity = selectedCity || (searchedLocation && rankedCities.length > 0 ? rankedCities[0] : null);
+    const targetCity = targetBoundaryCityId ? cities.find((c) => c.id === targetBoundaryCityId) ?? null : null;
     if (!targetCity) {
       setActiveBoundary(null);
       setIsInsideBoundary(false);
@@ -259,7 +264,7 @@ export function App() {
     return () => {
       isMounted = false;
     };
-  }, [selectedCity, searchedLocation, rankedCities]);
+  }, [targetBoundaryCityId, searchedLocation, cities]);
 
   // Automatically calculate true road distances via OSRM Table API when reference location is selected
   useEffect(() => {

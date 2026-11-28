@@ -79,33 +79,43 @@ const createCustomIcon = (bgColor: string, symbol: string) => {
   });
 };
 
-const cityIcon = createCustomIcon('#F9C80E', 'R');
-const inactiveCityIcon = createCustomIcon('#64748B', '•');
 const registeredOfficeIcon = createCustomIcon('#8B5CF6', '🏛️');
 const corporateCampusIcon = createCustomIcon('#10B981', '🏬');
 const searchLocationIcon = createCustomIcon('#EF4444', '📍');
 
 function MapViewController({
-  searchCenter,
   selectedCityCenter,
-  radiusKm,
-  activeCityBoundary
+  activeCityBoundary,
+  selectedCityName
 }: {
-  searchCenter: [number, number] | null;
+  searchCenter?: [number, number] | null;
   selectedCityCenter: [number, number] | null;
-  radiusKm: number;
+  radiusKm?: number;
   activeCityBoundary?: any | null;
+  selectedCityName?: string | null;
 }) {
   const map = useMap();
+  const lastFittedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    // If an official city boundary polygon is active, smoothly fit view to its bounds (Google Maps style)
+    // Only auto-frame when an explicit city is selected and hasn't been fitted yet
+    if (!selectedCityCenter || !selectedCityName) {
+      lastFittedKeyRef.current = null;
+      return;
+    }
+
+    const fitKey = `${selectedCityName}:${activeCityBoundary ? 'poly' : 'center'}`;
+    if (lastFittedKeyRef.current === fitKey) {
+      return;
+    }
+
     if (activeCityBoundary) {
       try {
         const geoLayer = L.geoJSON(activeCityBoundary);
         const bounds = geoLayer.getBounds();
         if (bounds.isValid()) {
-          map.flyToBounds(bounds, { padding: [45, 45], maxZoom: 14, duration: 1.2 });
+          lastFittedKeyRef.current = fitKey;
+          map.flyToBounds(bounds, { padding: [45, 45], maxZoom: 13, duration: 1.0 });
           return;
         }
       } catch (err) {
@@ -113,24 +123,9 @@ function MapViewController({
       }
     }
 
-    // If the user selected an explicit city, prioritize that.
-    // Do NOT jump/zoom on arbitrary map point clicks (only on explicit city selection or search).
-    const center = selectedCityCenter;
-    if (!center) return;
-
-    // Use a tighter focus for single city click, or radius coverage for search location
-    const effectiveRadius = selectedCityCenter ? 25 : Math.max(radiusKm, 30);
-    const latDelta = (effectiveRadius * 1.3) / 110.574;
-    const lngDelta = (effectiveRadius * 1.3) / (111.32 * Math.cos((center[0] * Math.PI) / 180));
-    const southWest: [number, number] = [center[0] - latDelta, center[1] - lngDelta];
-    const northEast: [number, number] = [center[0] + latDelta, center[1] + lngDelta];
-
-    try {
-      map.flyToBounds([southWest, northEast], { padding: [40, 40], maxZoom: 12, duration: 1.2 });
-    } catch {
-      map.flyTo(center, 11, { duration: 1.2 });
-    }
-  }, [selectedCityCenter, searchCenter, radiusKm, activeCityBoundary, map]);
+    lastFittedKeyRef.current = fitKey;
+    map.flyTo(selectedCityCenter, 11, { duration: 1.0 });
+  }, [selectedCityCenter, selectedCityName, activeCityBoundary, map]);
 
   return null;
 }
@@ -267,193 +262,53 @@ export const MapView: React.FC<MapProps> = ({
           </>
         )}
 
-        {/* 1. Official Servicing City Hubs (Toggled by showCityPins) */}
+        {/* 1. Official Servicing City Zones (Yellow Hotspot Highlights — no 'R' pin clutter) */}
         {showCityPins &&
           cities.map((city) => {
-            const isInside = (city.distance ?? 999) <= radiusKm;
-            const hexCoords = generateHexagonVertices(city.lat, city.lng, 8.5);
+            const isSelected = selectedCity?.id === city.id;
+            const zoneRadiusMeters = city.active ? 9000 : 6000;
 
             return (
               <React.Fragment key={city.id}>
                 {showSurgeHexagons && city.active && (
                   <Polygon
-                    positions={hexCoords}
+                    positions={generateHexagonVertices(city.lat, city.lng, 8.5)}
                     pathOptions={{
-                      color: isInside ? '#10B981' : '#F59E0B',
-                      fillColor: isInside ? '#34D399' : '#FBBF24',
-                      fillOpacity: 0.18,
+                      color: '#F59E0B',
+                      fillColor: '#FBBF24',
+                      fillOpacity: 0.14,
                       weight: 1
                     }}
                   />
                 )}
 
-                <Marker
-                  position={[city.lat, city.lng]}
-                  icon={city.active ? cityIcon : inactiveCityIcon}
+                <Circle
+                  center={[city.lat, city.lng]}
+                  radius={zoneRadiusMeters}
+                  pathOptions={{
+                    color: isSelected ? '#DC2626' : city.active ? '#EAB308' : '#64748B',
+                    fillColor: isSelected ? '#EF4444' : city.active ? '#FACC15' : '#94A3B8',
+                    fillOpacity: isSelected ? 0.22 : city.active ? 0.16 : 0.1,
+                    weight: isSelected ? 2.5 : 1.5
+                  }}
                   eventHandlers={{
-                    click: () => onSelectCity?.(city)
+                    click: (e) => {
+                      L.DomEvent.stopPropagation(e);
+                      onSelectCity?.(city);
+                    }
                   }}
                 >
-                  {/* Google Maps-style on-map city label */}
                   <Tooltip
                     direction="top"
-                    offset={[0, -28]}
+                    offset={[0, -6]}
                     opacity={0.95}
                     className="city-map-tooltip"
                   >
-                    <span className="select-text cursor-text">
+                    <span className="font-semibold">
                       {city.name} {!city.active && '(Inactive)'}
                     </span>
                   </Tooltip>
-
-                  <Popup>
-                    <div className="text-slate-900 text-xs p-1 min-w-[210px] max-w-[280px] select-text">
-                      {/* Header with Copy Action */}
-                      <div className="flex items-start justify-between gap-1.5 mb-1.5 pb-1 border-b border-slate-200">
-                        <div>
-                          <span className={`px-1.5 py-0.2 rounded font-bold text-[9px] uppercase tracking-wider inline-block mb-0.5 ${
-                            city.active ? 'bg-amber-400 text-slate-950' : 'bg-slate-200 text-slate-700'
-                          }`}>
-                            {city.active ? 'Operational Hub' : 'Inactive Service Zone'}
-                          </span>
-                          <div className="font-bold text-sm text-slate-900 select-text cursor-text leading-tight">
-                            {city.name}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => copyToClipboard(city.name)}
-                          title="Copy city name"
-                          className="text-[10px] bg-slate-100 hover:bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded border border-slate-300 font-semibold cursor-pointer shrink-0"
-                        >
-                          📋 Copy
-                        </button>
-                      </div>
-
-                      <div className="text-slate-600 font-medium mb-1 select-text cursor-text">
-                        State: <span className="font-bold text-slate-800">{city.state}</span>
-                      </div>
-
-                      {/* Physical Office Address */}
-                      {city.address && (
-                        <div className="my-1.5 p-2 bg-amber-50 rounded-lg border border-amber-200 text-[11px] leading-tight select-text cursor-text">
-                          <div className="font-bold text-[10px] text-amber-900 flex items-center justify-between mb-1">
-                            <span className="flex items-center space-x-1">
-                              <span>🏢</span>
-                              <span>{city.additionalOffices && city.additionalOffices.length > 0 ? 'Primary City Office:' : 'City Office:'}</span>
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => copyToClipboard(`${city.address}${city.pincode ? ` PIN: ${city.pincode}` : ''}`)}
-                              title="Copy address"
-                              className="text-[9px] bg-amber-100 hover:bg-amber-200 text-amber-900 px-1.5 py-0.5 rounded border border-amber-300 font-medium cursor-pointer"
-                            >
-                              📋 Copy
-                            </button>
-                          </div>
-                          <div className="text-slate-800 select-text leading-snug">{city.address}</div>
-                          {city.pincode && (
-                            <div className="text-[10px] text-slate-600 font-mono mt-1 select-text">PIN: {city.pincode}</div>
-                          )}
-                          {city.landmarkNote && (
-                            <div className="text-[10px] text-amber-800 italic mt-1 select-text">📍 {city.landmarkNote}</div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Additional Regional Offices for Major Metros */}
-                      {city.additionalOffices && city.additionalOffices.length > 0 && (
-                        <div className="space-y-1.5 my-1.5">
-                          <div className="text-[10px] font-bold text-slate-600 uppercase tracking-wider">
-                            Additional Regional Hubs ({city.additionalOffices.length}):
-                          </div>
-                          {city.additionalOffices.map((addOffice, addIdx) => (
-                            <div key={addIdx} className="p-2 bg-blue-50/80 rounded-lg border border-blue-200 text-[11px] leading-tight select-text cursor-text">
-                              <div className="font-bold text-[10px] text-blue-900 flex items-center justify-between mb-1">
-                                <span className="flex items-center space-x-1">
-                                  <span>📍</span>
-                                  <span>{addOffice.name}</span>
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => copyToClipboard(`${addOffice.address}${addOffice.pincode ? ` PIN: ${addOffice.pincode}` : ''}`)}
-                                  title="Copy address"
-                                  className="text-[9px] bg-blue-100 hover:bg-blue-200 text-blue-900 px-1.5 py-0.5 rounded border border-blue-300 font-medium cursor-pointer"
-                                >
-                                  📋 Copy
-                                </button>
-                              </div>
-                              <div className="text-slate-800 select-text leading-snug">{addOffice.address}</div>
-                              {addOffice.pincode && (
-                                <div className="text-[10px] text-slate-600 font-mono mt-0.5 select-text">PIN: {addOffice.pincode}</div>
-                              )}
-                              {addOffice.landmarkNote && (
-                                <div className="text-[10px] text-blue-800 italic mt-0.5 select-text">📍 {addOffice.landmarkNote}</div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Regional Cluster Badge */}
-                      {city.clusterName && (
-                        <div className="my-1.5 p-2 bg-purple-50 rounded-lg border border-purple-200 text-[11px] leading-tight select-text cursor-text">
-                          <div className="font-bold text-[10px] text-purple-900 flex items-center space-x-1 mb-0.5">
-                            <span>🌐</span>
-                            <span>{city.clusterName}</span>
-                          </div>
-                          {city.isSubDistrict && (
-                            <div className="text-[9px] text-purple-700 font-medium mt-0.5">
-                              ⚡ Sub-district municipality with cross-dispatch to parent hub
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Coordinates */}
-                      <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono my-1 pt-1 border-t border-slate-100 select-text cursor-text">
-                        <span>{city.lat.toFixed(4)}, {city.lng.toFixed(4)}</span>
-                        <button
-                          type="button"
-                          onClick={() => copyToClipboard(`${city.lat}, ${city.lng}`)}
-                          className="text-[9px] text-slate-600 hover:text-slate-900 underline font-sans cursor-pointer"
-                        >
-                          Copy Coords
-                        </button>
-                      </div>
-
-                      {/* Distance status */}
-                      {city.distance !== undefined && (
-                        <div className="font-semibold text-slate-700 my-1 text-[11px] select-text">
-                          Road Distance:{' '}
-                          <span className={isInside ? 'text-emerald-700 font-bold' : 'text-slate-600'}>
-                            {city.distance} km
-                          </span>{' '}
-                          <span className="text-[10px] font-normal">
-                            ({isInside ? 'Eligible' : 'Out of range'})
-                          </span>
-                        </div>
-                      )}
-
-                      {city.notes && (
-                        <div className="text-[10px] text-slate-600 italic mt-1 select-text">
-                          Note: {city.notes}
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap gap-1 mt-1.5">
-                        {city.services.map((svc) => (
-                          <span
-                            key={svc}
-                            className="bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded text-[9px] uppercase font-bold select-text"
-                          >
-                            {svc.replace('_', ' ')}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </Popup>
-                </Marker>
+                </Circle>
               </React.Fragment>
             );
           })}
@@ -537,6 +392,7 @@ export const MapView: React.FC<MapProps> = ({
           selectedCityCenter={selectedCityCenter}
           radiusKm={radiusKm}
           activeCityBoundary={activeCityBoundary}
+          selectedCityName={selectedCityName}
         />
       </MapContainer>
     </div>
