@@ -29,7 +29,7 @@ export const CityDetailDrawer: React.FC<CityDetailDrawerProps> = ({
 
   return (
     <div
-      className={`fixed md:absolute z-30 bottom-0 md:bottom-4 right-0 md:right-4 top-auto md:top-4 w-full md:w-88 lg:w-96 max-h-[75vh] md:max-h-full rounded-t-2xl md:rounded-2xl border shadow-2xl flex flex-col overflow-hidden transition-all duration-300 select-none ${
+      className={`fixed md:absolute z-[1000] bottom-0 md:bottom-4 right-0 md:right-4 top-auto md:top-4 w-full md:w-88 lg:w-96 max-h-[75vh] md:max-h-full rounded-t-2xl md:rounded-2xl border shadow-2xl flex flex-col overflow-hidden transition-all duration-300 select-none ${
         isDarkMode
           ? 'bg-slate-900/95 border-slate-700/80 text-slate-100 backdrop-blur-md'
           : 'bg-white/95 border-slate-200 text-slate-900 backdrop-blur-md'

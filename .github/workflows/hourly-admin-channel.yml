@@ -1,0 +1,48 @@
+name: Hourly Admin Channel & Report Watcher
+
+on:
+  schedule:
+    - cron: '0 * * * *' # Runs every hour at minute 0
+  workflow_dispatch: # Allows manual trigger from GitHub Actions tab
+
+jobs:
+  check-admin-channel:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Firebase SDK
+        run: npm install firebase --no-save
+
+      - name: Check Admin Command Channel & Feedback Reports
+        env:
+          FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+        run: |
+          node -e "
+          const { initializeApp } = require('firebase/app');
+          const { getFirestore, collection, getDocs, query, where } = require('firebase/firestore');
+
+          const app = initializeApp({
+            apiKey: process.env.FIREBASE_API_KEY || 'AIzaSyAEQwDdVSaEBMTxtpDI87PWmQMGq8R_XNs',
+            authDomain: 'captain-nexus-199cc.firebaseapp.com',
+            projectId: process.env.FIREBASE_PROJECT_ID || 'captain-nexus-199cc'
+          });
+          const db = getFirestore(app);
+
+          async function run() {
+            const cmdSnap = await getDocs(query(collection(db, 'admin_command_channel'), where('status', '==', 'pending')));
+            const repSnap = await getDocs(collection(db, 'feedback_reports'));
+            console.log('Pending Admin Commands:', cmdSnap.size);
+            console.log('Pending Feedback Reports:', repSnap.size);
+            cmdSnap.forEach(d => console.log('CMD:', d.id, JSON.stringify(d.data())));
+            repSnap.forEach(d => console.log('REPORT:', d.id, JSON.stringify(d.data())));
+          }
+          run().catch(err => { console.error(err); process.exit(1); });
+          "
