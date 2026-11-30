@@ -3,11 +3,10 @@ import {
   MapContainer,
   TileLayer,
   Marker,
-  Circle,
-  Polygon,
   Popup,
   Tooltip,
   GeoJSON,
+  ScaleControl,
   useMap,
   useMapEvents
 } from 'react-leaflet';
@@ -32,21 +31,6 @@ interface MapProps {
   activeCityBoundary?: any | null;
   selectedCityName?: string | null;
   isCaptainInsideBoundary?: boolean;
-}
-
-function generateHexagonVertices(lat: number, lng: number, radiusKm: number): [number, number][] {
-  const points: [number, number][] = [];
-  const radiusLat = radiusKm / 110.574;
-  const radiusLng = radiusKm / (111.32 * Math.cos((lat * Math.PI) / 180));
-
-  for (let i = 0; i < 6; i++) {
-    const angle = (Math.PI / 3) * i;
-    points.push([
-      lat + radiusLat * Math.sin(angle),
-      lng + radiusLng * Math.cos(angle)
-    ]);
-  }
-  return points;
 }
 
 const createCustomIcon = (bgColor: string, symbol: string) => {
@@ -79,16 +63,20 @@ const createCustomIcon = (bgColor: string, symbol: string) => {
   });
 };
 
+const cityIcon = createCustomIcon('#F9C80E', 'R');
+const inactiveCityIcon = createCustomIcon('#64748B', '•');
 const registeredOfficeIcon = createCustomIcon('#8B5CF6', '🏛️');
 const corporateCampusIcon = createCustomIcon('#10B981', '🏬');
-const searchLocationIcon = createCustomIcon('#EF4444', '📍');
 
 function MapViewController({
+  searchCenter,
+  searchName,
   selectedCityCenter,
   activeCityBoundary,
   selectedCityName
 }: {
   searchCenter?: [number, number] | null;
+  searchName?: string | null;
   selectedCityCenter: [number, number] | null;
   radiusKm?: number;
   activeCityBoundary?: any | null;
@@ -98,34 +86,43 @@ function MapViewController({
   const lastFittedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    // Only auto-frame when an explicit city is selected and hasn't been fitted yet
-    if (!selectedCityCenter || !selectedCityName) {
-      lastFittedKeyRef.current = null;
-      return;
-    }
+    // 1. Explicit city selection: fit to boundary polygon or city center once
+    if (selectedCityCenter && selectedCityName) {
+      const fitKey = `city:${selectedCityName}:${activeCityBoundary ? 'poly' : 'center'}`;
+      if (lastFittedKeyRef.current === fitKey) return;
 
-    const fitKey = `${selectedCityName}:${activeCityBoundary ? 'poly' : 'center'}`;
-    if (lastFittedKeyRef.current === fitKey) {
-      return;
-    }
-
-    if (activeCityBoundary) {
-      try {
-        const geoLayer = L.geoJSON(activeCityBoundary);
-        const bounds = geoLayer.getBounds();
-        if (bounds.isValid()) {
-          lastFittedKeyRef.current = fitKey;
-          map.flyToBounds(bounds, { padding: [45, 45], maxZoom: 13, duration: 1.0 });
-          return;
+      if (activeCityBoundary) {
+        try {
+          const geoLayer = L.geoJSON(activeCityBoundary);
+          const bounds = geoLayer.getBounds();
+          if (bounds.isValid()) {
+            lastFittedKeyRef.current = fitKey;
+            map.flyToBounds(bounds, { padding: [45, 45], maxZoom: 13, duration: 1.0 });
+            return;
+          }
+        } catch (err) {
+          console.warn('Could not fit bounds to city boundary:', err);
         }
-      } catch (err) {
-        console.warn('Could not fit bounds to city boundary:', err);
       }
+
+      lastFittedKeyRef.current = fitKey;
+      map.flyTo(selectedCityCenter, 11, { duration: 1.0 });
+      return;
     }
 
-    lastFittedKeyRef.current = fitKey;
-    map.flyTo(selectedCityCenter, 11, { duration: 1.0 });
-  }, [selectedCityCenter, selectedCityName, activeCityBoundary, map]);
+    // 2. Search bar / office selection (ignore arbitrary 'Map Point (...)' clicks)
+    if (searchCenter && searchName && !searchName.startsWith('Map Point')) {
+      const searchKey = `search:${searchCenter[0].toFixed(4)},${searchCenter[1].toFixed(4)}`;
+      if (lastFittedKeyRef.current === searchKey) return;
+      lastFittedKeyRef.current = searchKey;
+      map.flyTo(searchCenter, 11, { duration: 1.0 });
+      return;
+    }
+
+    if (!selectedCityCenter && !searchCenter) {
+      lastFittedKeyRef.current = null;
+    }
+  }, [selectedCityCenter, selectedCityName, activeCityBoundary, searchCenter, searchName, map]);
 
   return null;
 }
@@ -166,12 +163,10 @@ export const MapView: React.FC<MapProps> = ({
   onSelectCity,
   onSelectOffice,
   onMapClick,
-  showSurgeHexagons = false,
   showCityPins = true,
   showOfficePins = true,
   activeCityBoundary = null,
-  selectedCityName = null,
-  isCaptainInsideBoundary = false
+  selectedCityName = null
 }) => {
   const searchCenter = useMemo<[number, number] | null>(() => {
     if (!searchedLocation) return null;
@@ -206,112 +201,47 @@ export const MapView: React.FC<MapProps> = ({
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
 
-        {/* Dynamic Municipal City Boundary (GeoJSON Polygon - Google Maps style) */}
+        {/* Dynamic Municipal City Boundary (GeoJSON Polygon - Red Outline Highlight) */}
         {activeCityBoundary && (
           <GeoJSON
             key={selectedCityName ?? 'active-boundary'}
             data={activeCityBoundary}
             style={() => ({
-              color: isCaptainInsideBoundary ? '#10B981' : '#DC2626',
+              color: '#DC2626',
               weight: 2.5,
               opacity: 0.95,
-              fillColor: isCaptainInsideBoundary ? '#10B981' : '#EF4444',
+              fillColor: '#EF4444',
               fillOpacity: 0.08
             })}
           />
         )}
 
-        {/* Custom Point / Address Reference Location (Only shown when an official city is NOT selected) */}
-        {searchCenter && !selectedCity && (
-          <>
-            <Marker position={searchCenter} icon={searchLocationIcon}>
-              <Popup>
-                <div className="text-xs text-slate-800 p-1 select-text">
-                  <div className="flex items-center justify-between gap-2 mb-1 border-b border-slate-200 pb-1">
-                    <span className="font-bold text-xs text-rose-600 select-text cursor-text">
-                      📍 {searchedLocation?.name}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => searchedLocation?.name && copyToClipboard(searchedLocation.name)}
-                      className="text-[9px] bg-slate-100 hover:bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded border border-slate-300 font-semibold cursor-pointer shrink-0"
-                    >
-                      📋 Copy
-                    </button>
-                  </div>
-                  <div className="text-[10px] text-slate-500 font-mono select-text cursor-text">
-                    Lat: {searchCenter[0].toFixed(4)}, Lng: {searchCenter[1].toFixed(4)}
-                  </div>
-                  <p className="mt-1 text-slate-600 text-[11px] select-text">
-                    Reference point for distance calculations to nearest servicing hubs.
-                  </p>
-                </div>
-              </Popup>
-            </Marker>
-            <Circle
-              center={searchCenter}
-              radius={radiusKm * 1000}
-              pathOptions={{
-                color: '#EF4444',
-                fillColor: '#EF4444',
-                fillOpacity: 0.08,
-                weight: 1.5,
-                dashArray: '4, 4'
-              }}
-            />
-          </>
-        )}
-
-        {/* 1. Official Servicing City Zones (Yellow Hotspot Highlights — no 'R' pin clutter) */}
+        {/* 1. Official Servicing City Pinpoints */}
         {showCityPins &&
-          cities.map((city) => {
-            const isSelected = selectedCity?.id === city.id;
-            const zoneRadiusMeters = city.active ? 9000 : 6000;
-
-            return (
-              <React.Fragment key={city.id}>
-                {showSurgeHexagons && city.active && (
-                  <Polygon
-                    positions={generateHexagonVertices(city.lat, city.lng, 8.5)}
-                    pathOptions={{
-                      color: '#F59E0B',
-                      fillColor: '#FBBF24',
-                      fillOpacity: 0.14,
-                      weight: 1
-                    }}
-                  />
-                )}
-
-                <Circle
-                  center={[city.lat, city.lng]}
-                  radius={zoneRadiusMeters}
-                  pathOptions={{
-                    color: isSelected ? '#DC2626' : city.active ? '#EAB308' : '#64748B',
-                    fillColor: isSelected ? '#EF4444' : city.active ? '#FACC15' : '#94A3B8',
-                    fillOpacity: isSelected ? 0.22 : city.active ? 0.16 : 0.1,
-                    weight: isSelected ? 2.5 : 1.5
-                  }}
-                  eventHandlers={{
-                    click: (e) => {
-                      L.DomEvent.stopPropagation(e);
-                      onSelectCity?.(city);
-                    }
-                  }}
-                >
-                  <Tooltip
-                    direction="top"
-                    offset={[0, -6]}
-                    opacity={0.95}
-                    className="city-map-tooltip"
-                  >
-                    <span className="font-semibold">
-                      {city.name} {!city.active && '(Inactive)'}
-                    </span>
-                  </Tooltip>
-                </Circle>
-              </React.Fragment>
-            );
-          })}
+          cities.map((city) => (
+            <Marker
+              key={city.id}
+              position={[city.lat, city.lng]}
+              icon={city.active ? cityIcon : inactiveCityIcon}
+              eventHandlers={{
+                click: (e) => {
+                  L.DomEvent.stopPropagation(e);
+                  onSelectCity?.(city);
+                }
+              }}
+            >
+              <Tooltip
+                direction="top"
+                offset={[0, -28]}
+                opacity={0.95}
+                className="city-map-tooltip"
+              >
+                <span className="font-semibold">
+                  {city.name} {!city.active && '(Inactive)'}
+                </span>
+              </Tooltip>
+            </Marker>
+          ))}
 
         {/* 2. Physical Corporate & Regional Offices (Toggled by showOfficePins) */}
         {showOfficePins &&
@@ -386,9 +316,11 @@ export const MapView: React.FC<MapProps> = ({
             );
           })}
 
+        <ScaleControl position="bottomleft" metric={true} imperial={true} />
         <MapClickHandler onMapClick={onMapClick} />
         <MapViewController
           searchCenter={searchCenter}
+          searchName={searchedLocation?.name ?? null}
           selectedCityCenter={selectedCityCenter}
           radiusKm={radiusKm}
           activeCityBoundary={activeCityBoundary}
