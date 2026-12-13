@@ -4,6 +4,7 @@ dist/
 build/
 .vite/
 .firebase/
+Zone Docs/public/ocr/
 
 # Local Environment Variables & Secrets (NEVER COMMIT)
 .env

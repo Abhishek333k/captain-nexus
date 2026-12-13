@@ -39,7 +39,7 @@ export default function AdminApp() {
     return null;
   });
 
-  const [activeTab, setActiveTab] = useState<'cities' | 'offices' | 'boundaries' | 'reports'>('cities');
+  const [activeTab, setActiveTab] = useState<'cities' | 'offices' | 'boundaries' | 'reports' | 'vault'>('cities');
   const [cities, setCities] = useState<City[]>(RAPIDO_OFFICIAL_CITIES);
   const [offices, setOffices] = useState<CityOffice[]>(ROPPEN_STATUTORY_OFFICES);
   const [citySearchFilter, setCitySearchFilter] = useState('');
@@ -669,6 +669,15 @@ export default function AdminApp() {
                   </span>
                 )}
               </button>
+              <button
+                onClick={() => setActiveTab('vault')}
+                className={`px-2.5 sm:px-3 py-1 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 ${
+                  activeTab === 'vault' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <span>🔐</span>
+                <span>Vault & Payloads</span>
+              </button>
             </div>
           </div>
 
@@ -1091,6 +1100,30 @@ export default function AdminApp() {
                 setCities((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
               }}
             />
+          )}
+
+          {/* TAB 5: VAULT & PAYLOADS */}
+          {activeTab === 'vault' && (
+            <div className="flex-1 p-6 overflow-y-auto space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-2xl border border-indigo-500/30 bg-indigo-950/20">
+                <div>
+                  <h3 className="font-bold text-sm text-indigo-300 flex items-center gap-2">
+                    <span>🔐</span>
+                    <span>Admin Backup & Payload Vault</span>
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Store and sync bookmarklets, scripts, and bulk office payloads across your work PC and mobile devices.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsPayloadModalOpen(true)}
+                  className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-indigo-600/20 shrink-0 transition-all cursor-pointer"
+                >
+                  Open Payload Vault ↗
+                </button>
+              </div>
+            </div>
           )}
         </div>
       )}

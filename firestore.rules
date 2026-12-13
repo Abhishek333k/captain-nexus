@@ -4,9 +4,48 @@ service cloud.firestore {
     
     // Function to check if the authenticated user is an authorized admin
     function isAdmin() {
-      return request.auth != null && 
-        (request.auth.token.email == 'mabhishekramesh1@gmail.com' ||
-         request.auth.token.email.matches('.*@silenvault[.]com$'));
+      return request.auth != null &&
+        request.auth.token.email != null &&
+        (request.auth.token.email.lower() == 'mabhishekramesh1@gmail.com' ||
+         request.auth.token.email.lower().matches('.*@silenvault[.]com$'));
+    }
+
+    // Check blocklist using safe .get('active', true)
+    function isNotBlocked(emailLower) {
+      return !exists(/databases/$(database)/documents/doc_agent_blocklist/$(emailLower)) ||
+        get(/databases/$(database)/documents/doc_agent_blocklist/$(emailLower)).data.get('active', true) == false;
+    }
+
+    // Check allowlist using safe .get('active', true)
+    function isAllowlisted(emailLower) {
+      return exists(/databases/$(database)/documents/doc_agent_allowlist/$(emailLower)) &&
+        get(/databases/$(database)/documents/doc_agent_allowlist/$(emailLower)).data.get('active', true) != false;
+    }
+
+    // Function to check if the authenticated user is an authorized Call Executive
+    function isExecutive() {
+      return request.auth != null &&
+        request.auth.token.email != null &&
+        isNotBlocked(request.auth.token.email.lower()) &&
+        (isAdmin() ||
+         request.auth.token.email.lower().matches('.*@ally[.]rapido[.]bike$') ||
+         isAllowlisted(request.auth.token.email.lower()));
+    }
+
+    // Check Captain mobile blocklist using safe .get('active', true)
+    function isCaptainNotBlocked(phone) {
+      return phone is string &&
+        phone.matches('^[0-9]{10}$') &&
+        (!exists(/databases/$(database)/documents/doc_captain_blocklist/$(phone)) ||
+         get(/databases/$(database)/documents/doc_captain_blocklist/$(phone)).data.get('active', true) == false);
+    }
+
+    // Single-read parent channel validation for message creation
+    function canCreateChannelMessage(channelId) {
+      let channel = get(/databases/$(database)/documents/doc_channels/$(channelId)).data;
+      return channel.status == 'active' &&
+        isCaptainNotBlocked(channel.captainPhone) &&
+        request.resource.data.senderRole != 'admin';
     }
 
     // Operating Cities Collection: Public read, Admin-only write
@@ -37,6 +76,65 @@ service cloud.firestore {
     // Dropbox Staged Payloads: Admin-only
     match /dropbox_payloads/{payloadId} {
       allow read, write: if isAdmin();
+    }
+
+    // Zone Docs Private 1-on-1 Channels & Messages
+    match /doc_channels/{channelId} {
+      allow read: if true;
+      allow create: if (isAdmin() ||
+        (isExecutive() &&
+         request.resource.data.status == 'active' &&
+         request.resource.data.agentEmail == request.auth.token.email.lower())) &&
+        isCaptainNotBlocked(request.resource.data.captainPhone);
+      allow update: if (isAdmin() &&
+         (request.resource.data.status != 'active' ||
+          isCaptainNotBlocked(request.resource.data.captainPhone))) ||
+        (isExecutive() &&
+         resource.data.status != 'frozen' &&
+         request.resource.data.status in ['active', 'closed'] &&
+         resource.data.agentEmail == request.auth.token.email.lower() &&
+         request.resource.data.agentEmail == resource.data.agentEmail &&
+         request.resource.data.captainPhone == resource.data.captainPhone &&
+         (request.resource.data.status != 'active' ||
+          isCaptainNotBlocked(request.resource.data.captainPhone))) ||
+        (resource.data.status == 'active' &&
+         isCaptainNotBlocked(resource.data.captainPhone) &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeSessionToken', 'lastMessage', 'lastUpdatedAt']));
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow read: if true;
+        allow create: if isAdmin() || canCreateChannelMessage(channelId);
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    // Captain Mobile Blocklist (Agents: add-only; Admins: full control)
+    match /doc_captain_blocklist/{phone} {
+      allow get: if true;
+      allow list: if isExecutive();
+      allow create: if isAdmin() ||
+        (isExecutive() &&
+         phone.matches('^[0-9]{10}$') &&
+         request.resource.data.phone == phone &&
+         request.resource.data.active == true &&
+         request.resource.data.blockedBy == request.auth.token.email.lower() &&
+         request.resource.data.blockedByRole == 'agent' &&
+         request.resource.data.blockedAt is number &&
+         request.resource.data.reason is string &&
+         request.resource.data.reason.size() <= 500);
+      allow update, delete: if isAdmin();
+    }
+
+    // Executive Allowlist & Blocklist (Admin-only write)
+    match /doc_agent_allowlist/{email} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /doc_agent_blocklist/{email} {
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
     // Default catch-all rule: Deny all unmatched writes

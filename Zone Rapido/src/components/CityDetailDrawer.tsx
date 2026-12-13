@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { City } from '../data/cities';
 
 interface CityDetailDrawerProps {
@@ -14,11 +14,24 @@ export const CityDetailDrawer: React.FC<CityDetailDrawerProps> = ({
   onClose,
   onReportUpdate
 }) => {
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!copiedKey) return;
+    const t = setTimeout(() => setCopiedKey(null), 1800);
+    return () => clearTimeout(t);
+  }, [copiedKey]);
+
   if (!city) return null;
 
-  const copyText = (text: string) => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(text);
+  const copyText = async (text: string, key: string) => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard) {
+        await navigator.clipboard.writeText(text);
+        setCopiedKey(key);
+      }
+    } catch {
+      // Clipboard API unavailable in restricted WebView context
     }
   };
 
@@ -29,7 +42,7 @@ export const CityDetailDrawer: React.FC<CityDetailDrawerProps> = ({
 
   return (
     <div
-      className={`fixed md:absolute z-[1000] bottom-0 md:bottom-4 right-0 md:right-4 top-auto md:top-4 w-full md:w-88 lg:w-96 max-h-[75vh] md:max-h-full rounded-t-2xl md:rounded-2xl border shadow-2xl flex flex-col overflow-hidden transition-all duration-300 select-none ${
+      className={`fixed md:absolute z-[1000] bottom-0 md:bottom-4 right-0 md:right-4 top-auto md:top-4 w-full md:w-80 lg:w-96 max-h-[75vh] md:max-h-full rounded-t-2xl md:rounded-2xl border shadow-2xl flex flex-col overflow-hidden transition-all duration-300 select-none ${
         isDarkMode
           ? 'bg-slate-900/95 border-slate-700/80 text-slate-100 backdrop-blur-md'
           : 'bg-white/95 border-slate-200 text-slate-900 backdrop-blur-md'
@@ -131,14 +144,14 @@ export const CityDetailDrawer: React.FC<CityDetailDrawerProps> = ({
               </span>
               <button
                 type="button"
-                onClick={() => copyText(`${city.address}${city.pincode ? ` PIN: ${city.pincode}` : ''}`)}
+                onClick={() => copyText(`${city.address}${city.pincode ? ` PIN: ${city.pincode}` : ''}`, 'primary')}
                 className={`text-[10px] px-2 py-0.5 rounded border font-semibold cursor-pointer ${
                   isDarkMode
                     ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
                     : 'bg-white hover:bg-amber-100 text-amber-900 border-amber-300'
                 }`}
               >
-                📋 Copy
+                {copiedKey === 'primary' ? '✓ Copied' : '📋 Copy'}
               </button>
             </div>
             <p className="leading-relaxed select-text cursor-text">
@@ -182,14 +195,14 @@ export const CityDetailDrawer: React.FC<CityDetailDrawerProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => copyText(`${office.address}${office.pincode ? ` PIN: ${office.pincode}` : ''}`)}
+                    onClick={() => copyText(`${office.address}${office.pincode ? ` PIN: ${office.pincode}` : ''}`, `add-${idx}`)}
                     className={`text-[9px] px-1.5 py-0.5 rounded border font-semibold cursor-pointer ${
                       isDarkMode
                         ? 'bg-slate-800 text-slate-200 border-slate-700'
                         : 'bg-white text-blue-900 border-blue-300'
                     }`}
                   >
-                    📋 Copy
+                    {copiedKey === `add-${idx}` ? '✓ Copied' : '📋 Copy'}
                   </button>
                 </div>
                 <p className="text-[11px] leading-snug select-text cursor-text">{office.address}</p>

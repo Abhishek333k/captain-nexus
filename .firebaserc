@@ -11,6 +11,15 @@
         ],
         "taxi-admin": [
           "silenvault-taxi-admin"
+        ],
+        "docs-captain": [
+          "silenvault-docs-captain"
+        ],
+        "docs-agent": [
+          "silenvault-docs-agent"
+        ],
+        "docs-admin": [
+          "silenvault-docs-admin"
         ]
       }
     }
