@@ -47,7 +47,7 @@
     },
     {
       "target": "docs-captain",
-      "public": "Zone Docs/dist",
+      "public": "Zone Docs/dist-captain",
       "ignore": [
         "firebase.json",
         "**/.*",
@@ -62,7 +62,7 @@
     },
     {
       "target": "docs-agent",
-      "public": "Zone Docs/dist",
+      "public": "Zone Docs/dist-agent",
       "ignore": [
         "firebase.json",
         "**/.*",
@@ -77,7 +77,7 @@
     },
     {
       "target": "docs-admin",
-      "public": "Zone Docs/dist",
+      "public": "Zone Docs/dist-admin",
       "ignore": [
         "firebase.json",
         "**/.*",
