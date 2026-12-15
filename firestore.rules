@@ -43,7 +43,10 @@ service cloud.firestore {
     // Single-read parent channel validation for message creation
     function canCreateChannelMessage(channelId) {
       let channel = get(/databases/$(database)/documents/doc_channels/$(channelId)).data;
-      return channel.status == 'active' &&
+      return request.auth != null &&
+        channel.status == 'active' &&
+        channel.expiresAt is number &&
+        request.time.toMillis() < channel.expiresAt &&
         isCaptainNotBlocked(channel.captainPhone) &&
         request.resource.data.senderRole != 'admin';
     }
@@ -80,7 +83,7 @@ service cloud.firestore {
 
     // Zone Docs Private 1-on-1 Channels & Messages
     match /doc_channels/{channelId} {
-      allow read: if true;
+      allow read: if request.auth != null;
       allow create: if (isAdmin() ||
         (isExecutive() &&
          request.resource.data.status == 'active' &&
@@ -97,13 +100,16 @@ service cloud.firestore {
          request.resource.data.captainPhone == resource.data.captainPhone &&
          (request.resource.data.status != 'active' ||
           isCaptainNotBlocked(request.resource.data.captainPhone))) ||
-        (resource.data.status == 'active' &&
+        (request.auth != null &&
+         resource.data.status == 'active' &&
+         resource.data.expiresAt is number &&
+         request.time.toMillis() < resource.data.expiresAt &&
          isCaptainNotBlocked(resource.data.captainPhone) &&
-         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeSessionToken', 'lastMessage', 'lastUpdatedAt']));
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeSessionToken', 'lastMessage', 'lastUpdatedAt', 'captainLanguage']));
       allow delete: if isAdmin();
 
       match /messages/{messageId} {
-        allow read: if true;
+        allow read: if request.auth != null;
         allow create: if isAdmin() || canCreateChannelMessage(channelId);
         allow update, delete: if isAdmin();
       }
@@ -137,10 +143,15 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Default catch-all rule: Deny all unmatched writes
+    // In-App Bug & Bottleneck Reports (Agents & Admins create/read; Admins manage)
+    match /doc_bug_reports/{reportId} {
+      allow create, read: if isExecutive() || isAdmin();
+      allow update, delete: if isAdmin();
+    }
+
+    // Default catch-all rule: Deny all unmatched reads and writes
     match /{document=**} {
-      allow read: if true;
-      allow write: if isAdmin();
+      allow read, write: if false;
     }
   }
 }

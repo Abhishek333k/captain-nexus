@@ -7,15 +7,25 @@ const portalTarget = (process.env.PORTAL_TARGET as PortalTarget | undefined) ?? 
 
 const PORTAL_META: Record<PortalTarget, { title: string; headTags: string }> = {
   captain: {
-    title: 'AllyDocs — Captain Document Upload',
+    title: 'AllyDocs — Captain Document Upload Portal',
     headTags: [
-      '<meta name="description" content="Fast, secure document upload portal for Captains. Upload Driving Licence, RC, PAN, Aadhaar, Permit, Fitness, and Insurance in seconds." />',
+      '<meta name="description" content="AllyDocs by SilenVault — Fast, secure document upload portal for Captains. Share Driving Licence, RC, PAN, Aadhaar, Permit, Fitness, and Insurance directly with support executives." />',
+      '<meta name="keywords" content="AllyDocs, Ally Docs, SilenVault AllyDocs, Captain Document Upload, Rapido Captain Document Upload, RC Upload, Driving Licence Upload" />',
       '<meta name="robots" content="index, follow" />',
+      '<meta name="theme-color" content="#F9C80E" />',
       '<meta property="og:type" content="website" />',
-      '<meta property="og:title" content="AllyDocs — Captain Document Upload" />',
+      '<meta property="og:site_name" content="AllyDocs" />',
+      '<meta property="og:title" content="AllyDocs — Captain Document Upload Portal" />',
       '<meta property="og:description" content="Upload your Driving Licence, RC, PAN, Aadhaar, and vehicle documents directly to your support executive." />',
-      '<meta property="og:url" content="https://silenvault-docs-captain.web.app/" />',
-      '<link rel="canonical" href="https://silenvault-docs-captain.web.app/" />'
+      '<meta property="og:url" content="https://allydocs.silenvault.com/" />',
+      '<meta property="og:image" content="https://allydocs.silenvault.com/apple-touch-icon.png" />',
+      '<meta name="twitter:card" content="summary" />',
+      '<meta name="twitter:title" content="AllyDocs — Captain Document Upload Portal" />',
+      '<meta name="twitter:description" content="Fast, secure document upload portal for Captains." />',
+      '<link rel="canonical" href="https://allydocs.silenvault.com/" />',
+      '<link rel="icon" type="image/png" href="/favicon.png" />',
+      '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />',
+      '<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"AllyDocs","url":"https://allydocs.silenvault.com/","applicationCategory":"BusinessApplication","operatingSystem":"Android, Web","description":"Fast, secure document upload portal for Captains to share verification documents with support executives."}</script>'
     ].join('\n    ')
   },
   agent: {

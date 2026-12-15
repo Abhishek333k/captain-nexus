@@ -35,10 +35,12 @@ describe('normalizeCaptainPhone', () => {
     expect(normalizeCaptainPhone('98765 43210')).toBe('9876543210');
   });
 
-  it('normalizes +91, 91, 091, and leading 0 formats', () => {
+  it('normalizes +91, 91, 091, 0091, and leading 0 formats', () => {
     expect(normalizeCaptainPhone('+91 98765 43210')).toBe('9876543210');
     expect(normalizeCaptainPhone('91-98765-43210')).toBe('9876543210');
     expect(normalizeCaptainPhone('091 9876543210')).toBe('9876543210');
+    expect(normalizeCaptainPhone('00919347008871')).toBe('9347008871');
+    expect(normalizeCaptainPhone('0091 93470-08871')).toBe('9347008871');
     expect(normalizeCaptainPhone('09876543210')).toBe('9876543210');
   });
 
@@ -46,6 +48,9 @@ describe('normalizeCaptainPhone', () => {
     expect(normalizeCaptainPhone('')).toBeNull();
     expect(normalizeCaptainPhone('98765')).toBeNull();
     expect(normalizeCaptainPhone('91987654321099')).toBeNull();
+    expect(normalizeCaptainPhone('0091934700887')).toBeNull();
+    expect(normalizeCaptainPhone('009193470088712')).toBeNull();
+    expect(normalizeCaptainPhone('00929347008871')).toBeNull();
     expect(normalizeCaptainPhone('19876543210')).toBeNull();
     expect(normalizeCaptainPhone('129876543210')).toBeNull();
     expect(normalizeCaptainPhone('not-a-phone')).toBeNull();
@@ -57,14 +62,19 @@ describe('sanitizePhoneInput', () => {
     expect(sanitizePhoneInput('98765')).toBe('98765');
     expect(sanitizePhoneInput('91-98')).toBe('9198');
     expect(sanitizePhoneInput('0987')).toBe('0987');
+    expect(sanitizePhoneInput('00919347')).toBe('00919347');
   });
 
-  it('auto-normalizes completed +91, 91, 091, and 0 inputs without truncating invalid lengths', () => {
+  it('auto-normalizes completed +91, 91, 091, 0091, and 0 inputs without truncating invalid lengths', () => {
     expect(sanitizePhoneInput('+91 98765 43210')).toBe('9876543210');
     expect(sanitizePhoneInput('91-98765-43210')).toBe('9876543210');
     expect(sanitizePhoneInput('0919876543210')).toBe('9876543210');
+    expect(sanitizePhoneInput('00919347008871')).toBe('9347008871');
+    expect(sanitizePhoneInput('0091 93470-08871')).toBe('9347008871');
     expect(sanitizePhoneInput('09876543210')).toBe('9876543210');
     expect(sanitizePhoneInput('91987654321099')).toBe('91987654321099');
+    expect(sanitizePhoneInput('009193470088719')).toBe('009193470088719');
+    expect(sanitizePhoneInput('00929347008871')).toBe('00929347008871');
   });
 });
 

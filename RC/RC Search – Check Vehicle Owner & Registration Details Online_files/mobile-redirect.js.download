@@ -1,0 +1,143 @@
+(function () {
+  if (typeof window === 'undefined') return;
+  if (window.__MYMOTOR_MOBILE_REDIRECT_RAN__) return;
+  window.__MYMOTOR_MOBILE_REDIRECT_RAN__ = true;
+
+  var ua = navigator.userAgent || '';
+  var isAndroid = /Android/i.test(ua);
+  var isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(ua);
+  var isAndroidChrome = isAndroid && /Chrome\/|CriOS\//i.test(ua) && !/EdgA\//i.test(ua) && !/OPR\//i.test(ua) && !/SamsungBrowser\//i.test(ua);
+  var isSupportedMobileBrowser = isMobile && (isAndroidChrome || isIOS);
+  var isBot = /bot|crawler|spider|crawling|googlebot|bingbot|duckduckbot|yandex|baiduspider|slurp|facebookexternalhit|whatsapp|telegrambot|linkedinbot|twitterbot|applebot|semrushbot|ahrefsbot|mj12bot/i.test(ua);
+  var hasBypassFlag = /(?:\?|&)(?:no_android_redirect|no_mobile_redirect)=1(?:&|$)/.test(window.location.search);
+  var continueOnWebSessionKey = '__MYMOTOR_CONTINUE_ON_WEB__';
+  var appStoreUrl = 'https://apps.apple.com/in/app/mymotor-rto-vehicle-info/id6752399714';
+  var modalId = 'mymotor-mobile-redirect-modal';
+
+  if (isBot || hasBypassFlag || !isSupportedMobileBrowser) return;
+  if (window.sessionStorage && window.sessionStorage.getItem(continueOnWebSessionKey) === '1') return;
+
+  var packageId = 'info.vehicle.rto.car';
+
+  function openAndroidAppOrStore() {
+    var deepLinkUrl = window.location.href;
+    var playStoreUrl = 'https://play.google.com/store/apps/details?id=' + packageId + '&referrer=' + encodeURIComponent('deep_link=' + encodeURIComponent(deepLinkUrl));
+    var pathWithQueryAndHash = window.location.pathname + window.location.search + window.location.hash;
+    var currentHost = window.location.host;
+    var isPageHidden = false;
+    var fallbackTimer = setTimeout(function () {
+      if (!isPageHidden) {
+        window.location.replace(playStoreUrl);
+      }
+    }, 1600);
+
+    var onVisibilityChange = function () {
+      if (document.hidden) {
+        isPageHidden = true;
+        clearTimeout(fallbackTimer);
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange, { once: true });
+
+    var intentUrl =
+      'intent://' +
+      currentHost +
+      pathWithQueryAndHash +
+      '#Intent;scheme=https;package=' + packageId + ';S.browser_fallback_url=' +
+      encodeURIComponent(playStoreUrl) +
+      ';end';
+
+    window.location.replace(intentUrl);
+  }
+
+  function openApp() {
+    if (isIOS) {
+      window.location.replace(appStoreUrl);
+      return;
+    }
+    openAndroidAppOrStore();
+  }
+
+  function removeModal() {
+    var existing = document.getElementById(modalId);
+    if (existing && existing.parentNode) {
+      existing.parentNode.removeChild(existing);
+    }
+  }
+
+  function showModal() {
+    if (document.getElementById(modalId)) return;
+
+    var wrapper = document.createElement('div');
+    wrapper.id = modalId;
+    wrapper.innerHTML =
+      '<div style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:20px;">' +
+        '<div style="width:100%;max-width:345px;background:#fff;border-radius:24px;padding:36px 24px 24px;display:flex;flex-direction:column;gap:24px;font-family:Satoshi,-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;text-align:center;">' +
+          '<div style="display:flex;justify-content:center;">' +
+            '<div style="position:relative;width:79px;height:84px;">' +
+              '<div style="position:absolute;left:5px;top:8px;width:69px;height:69px;filter:drop-shadow(0px 3px 3px rgba(0,0,0,0.25));">' +
+                '<div style="width:100%;height:100%;background:linear-gradient(180deg,#F2F2F2 0%,#B2B2B2 100%);clip-path:polygon(25% 0%,75% 0%,100% 50%,75% 100%,25% 100%,0% 50%);"></div>' +
+              '</div>' +
+              '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:42px;height:42px;border-radius:50%;background:#fff;box-shadow:0 3px 6px rgba(0,0,0,0.2);display:flex;align-items:center;justify-content:center;">' +
+                '<img src="/assets/mymotor-app/features/mymotor-deeplink.png" alt="" style="width:24px;height:24px;display:block;"/>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:flex;flex-direction:column;gap:8px;">' +
+            '<h3 style="margin:0;font-size:24px;line-height:1.2;font-weight:400;color:#111111;font-family:DM Serif Display,serif;">Open in MyMotor App?</h3>' +
+            '<p style="margin:0;font-size:14px;line-height:1.4;font-weight:500;color:#646464;">Enjoy a seamless ad-free experience</p>' +
+          '</div>' +
+          '<div style="background:#F2F2F2;border-radius:12px;padding:12px;text-align:left;display:flex;flex-direction:column;gap:6px;">' +
+            '<p style="margin:0;font-size:12px;font-weight:500;color:#343434;line-height:1.5;">\u2022 Add vehicles into your Digital Garage</p>' +
+            '<p style="margin:0;font-size:12px;font-weight:500;color:#343434;line-height:1.5;">\u2022 Locate chargers &amp; track your EV session live</p>' +
+            '<p style="margin:0;font-size:12px;font-weight:500;color:#343434;line-height:1.5;">\u2022 Get timely reminders for important dates</p>' +
+            '<p style="margin:0;font-size:12px;font-weight:500;color:#343434;line-height:1.5;">\u2022 Your vehicle documents, one-tap away</p>' +
+            '<p style="margin:0;font-size:12px;font-weight:500;color:#343434;line-height:1.5;">\u2022 Track &amp; pay pending challans</p>' +
+            '<p style="margin:0;font-size:12px;font-weight:500;color:#343434;line-height:1.5;">\u2022 Renew insurance, plans starting at \u20b91.3/day</p>' +
+            '<p style="margin:0;font-size:12px;font-weight:500;color:#343434;line-height:1.5;">\u2022 Track your recently searched vehicles</p>' +
+          '</div>' +
+          '<div style="display:flex;flex-direction:column;">' +
+            '<button id="mymotor-open-app-btn" style="width:100%;height:44px;border:0;border-radius:14px;background:#343434;color:#fff;font-size:14px;font-weight:700;cursor:pointer;font-family:Satoshi,-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">Download App</button>' +
+            '<button id="mymotor-continue-web-btn" style="width:100%;height:44px;border:0;border-radius:14px;background:#fff;color:#343434;font-size:14px;font-weight:700;cursor:pointer;font-family:Satoshi,-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">Continue on Browser</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    document.body.appendChild(wrapper);
+
+    var openAppBtn = document.getElementById('mymotor-open-app-btn');
+    var continueWebBtn = document.getElementById('mymotor-continue-web-btn');
+
+    if (openAppBtn) {
+      openAppBtn.addEventListener('click', function () {
+        openApp();
+        removeModal();
+        window.dispatchEvent(new Event('mymotor:modal-dismissed'));
+      });
+    }
+
+    if (continueWebBtn) {
+      continueWebBtn.addEventListener('click', function () {
+        if (window.sessionStorage) {
+          window.sessionStorage.setItem(continueOnWebSessionKey, '1');
+        }
+        removeModal();
+        window.dispatchEvent(new Event('mymotor:modal-dismissed'));
+        window.location.replace('/');
+      });
+    }
+  }
+
+  function mountModalWhenReady() {
+    if (!document.body) {
+      setTimeout(mountModalWhenReady, 50);
+      return;
+    }
+    if (document.documentElement.getAttribute('data-is-404') !== '1') return;
+    showModal();
+  }
+
+  mountModalWhenReady();
+})();

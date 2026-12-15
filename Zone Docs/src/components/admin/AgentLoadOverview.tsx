@@ -43,7 +43,10 @@ export const AgentLoadOverview: React.FC<AgentLoadOverviewProps> = ({
   }, [safeLoads, search, sortBy]);
 
   return (
-    <aside className="w-full lg:w-80 xl:w-96 shrink-0 bg-white border border-slate-200 rounded-2xl shadow-sm flex flex-col overflow-hidden max-h-[380px] lg:max-h-full">
+    <aside
+      data-tour="tour-agent-load"
+      className="w-full lg:w-80 xl:w-96 shrink-0 bg-white border border-slate-200 rounded-2xl shadow-sm flex flex-col overflow-hidden max-h-[380px] lg:max-h-full"
+    >
       <div className="px-3.5 py-3 border-b border-slate-200 bg-slate-50/80 space-y-2 select-none">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">

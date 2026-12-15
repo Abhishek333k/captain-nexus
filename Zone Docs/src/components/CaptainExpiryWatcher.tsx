@@ -1,8 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import { DocChannel } from '../types';
+import { parseExpiresAt } from '../utils/clock';
 
 interface CaptainExpiryWatcherProps {
-  expiresAt?: number;
+  expiresAt?: unknown;
   status?: DocChannel['status'];
   onExpire: () => void;
 }
@@ -16,11 +17,12 @@ export const CaptainExpiryWatcher: React.FC<CaptainExpiryWatcherProps> = ({
   onExpireRef.current = onExpire;
 
   useEffect(() => {
-    if (status !== 'active' || typeof expiresAt !== 'number' || typeof window === 'undefined') {
+    const parsedExpiresAt = parseExpiresAt(expiresAt);
+    if (status !== 'active' || parsedExpiresAt === null || typeof window === 'undefined') {
       return;
     }
 
-    const msRemaining = Math.max(0, expiresAt - Date.now());
+    const msRemaining = Math.max(0, parsedExpiresAt - Date.now());
     const timer = window.setTimeout(() => {
       onExpireRef.current();
     }, msRemaining);

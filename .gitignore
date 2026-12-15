@@ -16,3 +16,12 @@ Zone Docs/public/ocr/
 .DS_Store
 Thumbs.db
 *.log
+
+# Service account keys (never commit)
+.secrets/
+*service-account*.json
+captain-nexus-*-*.json
+
+# Dev-only temp tools
+Zone Docs/.temp_tools/
+.temp_tools/

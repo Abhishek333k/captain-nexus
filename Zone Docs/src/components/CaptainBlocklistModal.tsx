@@ -174,7 +174,7 @@ export const CaptainBlocklistModal: React.FC<CaptainBlocklistModalProps> = ({
           </div>
         )}
 
-        <form onSubmit={handleAdd} className="p-4 border-b border-slate-200 bg-slate-50 space-y-2.5">
+        <form data-tour="tour-blocklist-form" onSubmit={handleAdd} className="p-4 border-b border-slate-200 bg-slate-50 space-y-2.5">
           <div className="flex flex-col sm:flex-row gap-2">
             <div className="flex-1 min-w-0">
               <input

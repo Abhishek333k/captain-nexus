@@ -339,17 +339,32 @@ describe('Compliance & Security Rules Audit', () => {
     expect(blocklistBlock).toContain('request.resource.data.reason.size() <= 500');
     expect(blocklistBlock).toContain('allow update, delete: if isAdmin();');
 
-    // doc_channels and messages blocklist enforcement
+    // canCreateChannelMessage auth & expiry enforcement (R3 #1, #2)
+    const canCreateMsgMatch = rules.match(
+      /function\s+canCreateChannelMessage\s*\(\s*channelId\s*\)\s*\{([\s\S]*?)\n\s{4}\}/
+    );
+    expect(canCreateMsgMatch).not.toBeNull();
+    const canCreateMsgBlock = canCreateMsgMatch![1];
+    expect(canCreateMsgBlock).toContain('request.auth != null');
+    expect(canCreateMsgBlock).toContain("channel.status == 'active'");
+    expect(canCreateMsgBlock).toContain('channel.expiresAt is number');
+    expect(canCreateMsgBlock).toContain('request.time.toMillis() < channel.expiresAt');
+
+    // doc_channels and messages blocklist, auth & expiry enforcement
     const channelsMatch = rules.match(
       /match\s+\/doc_channels\/\{channelId\}\s*\{([\s\S]*?)\n\s{4}\}/
     );
     expect(channelsMatch).not.toBeNull();
     const channelsBlock = channelsMatch![1];
 
+    expect(channelsBlock).toContain('allow read: if request.auth != null;');
+    expect(channelsBlock).toContain('resource.data.expiresAt is number');
+    expect(channelsBlock).toContain('request.time.toMillis() < resource.data.expiresAt');
     expect(channelsBlock).toContain('isCaptainNotBlocked(request.resource.data.captainPhone)');
     expect(channelsBlock).toContain('isCaptainNotBlocked(resource.data.captainPhone)');
     expect(channelsBlock).toContain('request.resource.data.captainPhone == resource.data.captainPhone');
     expect(channelsBlock).toMatch(/match\s+\/messages\/\{messageId\}/);
+    expect(channelsBlock).toContain('allow read: if request.auth != null;');
 
     const hasInlineChannelBlockCheck = channelsBlock.includes('isCaptainNotBlocked(channel.captainPhone)');
     const hasHelperChannelBlockCheck =
@@ -357,6 +372,50 @@ describe('Compliance & Security Rules Audit', () => {
       rules.includes('isCaptainNotBlocked(channel.captainPhone)') &&
       channelsBlock.includes('canCreateChannelMessage(channelId)');
     expect(hasInlineChannelBlockCheck || hasHelperChannelBlockCheck).toBe(true);
+
+    // Default catch-all denies all unmatched reads & writes (R3 #1)
+    const catchAllMatch = rules.match(
+      /match\s+\/\{document=\*\*\}\s*\{([\s\S]*?)\n\s{4}\}/
+    );
+    expect(catchAllMatch).not.toBeNull();
+    expect(catchAllMatch![1]).toContain('allow read, write: if false;');
+    expect(catchAllMatch![1]).not.toMatch(/allow\s+read\s*:\s*if\s+true/);
+  });
+
+  it('uses support@silenvault.com as the sole support contact email across Zone Docs UI & source (R5)', () => {
+    const files = collectNonTestSourceFiles();
+    const emailRegex = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+    const unexpectedSupportEmails: Array<{ file: string; email: string }> = [];
+
+    for (const filePath of files) {
+      const content = fs.readFileSync(filePath, 'utf8');
+      const rel = path.relative(ZONE_DOCS_ROOT, filePath).replace(/\\/g, '/');
+      const uiStrings = filePath.endsWith('.html')
+        ? extractUserFacingStringsFromHtml(content)
+        : /\.(ts|tsx)$/i.test(filePath)
+        ? extractUserFacingStringsFromTsx(filePath, content)
+        : [];
+
+      for (const text of uiStrings) {
+        const matches = text.match(emailRegex) ?? [];
+        for (const email of matches) {
+          const lower = email.toLowerCase();
+          const isPlaceholder = rel === 'src/components/AgentAllowlistModal.tsx' && lower === 'executive@ally.rapido.bike';
+          if (lower !== 'support@silenvault.com' && !isPlaceholder) {
+            unexpectedSupportEmails.push({ file: rel, email });
+          }
+        }
+      }
+    }
+
+    expect(unexpectedSupportEmails).toEqual([]);
+    expect(fs.readFileSync(path.join(SRC_ROOT, 'components', 'ToolsWorkspace.tsx'), 'utf8')).toContain(
+      'support@silenvault.com'
+    );
+    expect(fs.readFileSync(path.join(SRC_ROOT, 'components', 'LegalPages.tsx'), 'utf8')).toContain(
+      'support@silenvault.com'
+    );
+    expect(fs.readFileSync(path.join(SRC_ROOT, 'components', 'ImageMergerWorkspace.tsx'), 'utf8')).toBeTruthy();
   });
 
   it('enforces isolated per-site login without cross-role sessionStorage switching (V11)', () => {

@@ -52,3 +52,37 @@ export function formatCountdown(msRemaining: number): string {
   const secs = totalSec % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
+
+export function parseExpiresAt(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const asNumber = Number(trimmed);
+    if (Number.isFinite(asNumber)) {
+      return asNumber > 0 ? asNumber : null;
+    }
+    const parsedDate = Date.parse(trimmed);
+    return Number.isFinite(parsedDate) && parsedDate > 0 ? parsedDate : null;
+  }
+
+  if (typeof value === 'object' && value !== null) {
+    if ('toMillis' in value && typeof (value as { toMillis?: unknown }).toMillis === 'function') {
+      try {
+        const ms = (value as { toMillis: () => unknown }).toMillis();
+        return typeof ms === 'number' && Number.isFinite(ms) && ms > 0 ? ms : null;
+      } catch {
+        return null;
+      }
+    }
+    if (value instanceof Date) {
+      const ms = value.getTime();
+      return Number.isFinite(ms) && ms > 0 ? ms : null;
+    }
+  }
+
+  return null;
+}

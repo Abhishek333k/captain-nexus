@@ -1,21 +1,29 @@
 import { useState, useEffect, useCallback } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth } from './firebase';
-import { DocsSessionUser, UserRole } from './types';
+import { DocsSessionUser, CaptainSignOutReason, UserRole } from './types';
+
+const VALID_SIGN_OUT_REASONS: ReadonlySet<CaptainSignOutReason> = new Set([
+  'manual',
+  'displaced',
+  'expired',
+  'blocked'
+]);
 import { LoginGate, isAuthorizedCompanyEmail, isSuperAdminEmail } from './components/LoginGate';
 import { ChannelWorkspace } from './components/ChannelWorkspace';
+import { PrivacyPolicyPage, TermsOfServicePage } from './components/LegalPages';
 
 export function resolveSiteRole(hostname?: string, pathname?: string): UserRole {
   const host = (hostname ?? window.location.hostname).toLowerCase();
   const path = (pathname ?? window.location.pathname).toLowerCase();
 
-  if (host.includes('docs-admin')) {
+  if (host.includes('docs-admin') || host.startsWith('admin.')) {
     return 'admin';
   }
-  if (host.includes('docs-agent')) {
+  if (host.includes('docs-agent') || host.startsWith('agent.')) {
     return 'agent';
   }
-  if (host.includes('docs-captain')) {
+  if (host.includes('docs-captain') || host === 'allydocs.silenvault.com') {
     return 'captain';
   }
 
@@ -33,13 +41,22 @@ export function resolveSiteRole(hostname?: string, pathname?: string): UserRole 
 
 export default function App() {
   const [sessionUser, setSessionUser] = useState<DocsSessionUser | null>(null);
+  const [signOutReason, setSignOutReason] = useState<CaptainSignOutReason | null>(null);
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
 
   const siteRole = resolveSiteRole();
+  const currentPath = window.location.pathname.toLowerCase();
+
+  if (currentPath === '/privacy') {
+    return <PrivacyPolicyPage />;
+  }
+  if (currentPath === '/terms') {
+    return <TermsOfServicePage />;
+  }
 
   useEffect(() => {
     const titles: Record<UserRole, string> = {
-      captain: 'Rapido Captain — Document Upload',
+      captain: 'AllyDocs — Captain Document Upload',
       agent: 'Executive Desk — Document Channels',
       admin: 'Admin Oversight — Zone Docs'
     };
@@ -108,13 +125,25 @@ export default function App() {
     return () => unsub();
   }, [siteRole]);
 
-  const handleSignOut = useCallback(async () => {
+  const handleAuthenticated = useCallback((user: DocsSessionUser) => {
+    setSignOutReason(null);
+    setSessionUser(user);
+  }, []);
+
+  const handleClearSignOutReason = useCallback(() => {
+    setSignOutReason(null);
+  }, []);
+
+  const handleSignOut = useCallback(async (reason?: CaptainSignOutReason) => {
+    const validReason =
+      typeof reason === 'string' && VALID_SIGN_OUT_REASONS.has(reason) ? reason : undefined;
+    setSignOutReason(validReason && validReason !== 'manual' ? validReason : null);
+    setSessionUser(null);
     try {
       await signOut(auth);
     } catch {
-      // Captain phone sessions do not require Firebase Auth sign-out
+      // Captain phone sessions or already-signed-out state need no extra action
     }
-    setSessionUser(null);
   }, []);
 
   if (isCheckingAuth) {
@@ -127,7 +156,15 @@ export default function App() {
   }
 
   if (!sessionUser) {
-    return <LoginGate initialRole={siteRole} lockedRole={siteRole} onAuthenticated={setSessionUser} />;
+    return (
+      <LoginGate
+        initialRole={siteRole}
+        lockedRole={siteRole}
+        signOutReason={siteRole === 'captain' ? signOutReason : null}
+        onClearSignOutReason={handleClearSignOutReason}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
   }
 
   return <ChannelWorkspace user={sessionUser} onSignOut={handleSignOut} />;

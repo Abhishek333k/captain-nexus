@@ -1,4 +1,4 @@
-import { addDoc, collection, doc, updateDoc } from 'firebase/firestore';
+import { collection, doc, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase';
 import { ChannelAttachment, UserRole } from '../types';
 
@@ -20,7 +20,7 @@ export const MAX_DATA_URL_CHARS = 900_000;
 export const MAX_MESSAGE_TEXT_CHARS = 4_000;
 
 const MAX_DIMENSION = 1600;
-const TARGET_QUALITY = 0.82;
+const WEBP_QUALITY_STEPS = [0.82, 0.65, 0.5] as const;
 
 export async function compressDocumentFile(file: File): Promise<CompressedResult> {
   const originalBytes = file.size;
@@ -77,18 +77,43 @@ export async function compressDocumentFile(file: File): Promise<CompressedResult
       bitmap.close();
 
       const outType = 'image/webp';
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob((b) => resolve(b), outType, TARGET_QUALITY)
-      );
+      const baseName = file.name.replace(/\.[^.]+$/, '');
+      let smallestBlob: Blob | null = null;
 
-      if (blob && blob.size < originalBytes) {
-        const baseName = file.name.replace(/\.[^.]+$/, '');
+      for (const quality of WEBP_QUALITY_STEPS) {
+        const blob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob((b) => resolve(b), outType, quality)
+        );
+        if (!blob) continue;
+
+        if (!smallestBlob || blob.size < smallestBlob.size) {
+          smallestBlob = blob;
+        }
+
+        if (
+          blob.size <= MAX_STORED_BYTES &&
+          (blob.size < originalBytes || originalBytes > MAX_STORED_BYTES)
+        ) {
+          return {
+            blob,
+            fileName: `${baseName}.webp`,
+            mimeType: outType,
+            originalBytes,
+            compressedBytes: blob.size
+          };
+        }
+      }
+
+      if (
+        smallestBlob &&
+        (smallestBlob.size < originalBytes || originalBytes > MAX_STORED_BYTES)
+      ) {
         return {
-          blob,
+          blob: smallestBlob,
           fileName: `${baseName}.webp`,
           mimeType: outType,
           originalBytes,
-          compressedBytes: blob.size
+          compressedBytes: smallestBlob.size
         };
       }
     } catch {
@@ -189,21 +214,23 @@ export async function sendChannelMessage(
   }
 
   const now = Date.now();
-  await addDoc(collection(db, 'doc_channels', channelId, 'messages'), {
+  const previewText = params.attachment
+    ? `📎 [${params.attachment.docCategory ?? 'Doc'}] ${params.attachment.name}`
+    : trimmed;
+  const lastMessage = previewText.slice(0, 240);
+
+  const batch = writeBatch(db);
+  const messageRef = doc(collection(db, 'doc_channels', channelId, 'messages'));
+  batch.set(messageRef, {
     senderRole: params.senderRole,
     senderLabel: params.senderLabel,
     text: trimmed,
     ...(params.attachment ? { attachment: params.attachment } : {}),
     createdAt: now
   });
-
-  const previewText = params.attachment
-    ? `📎 [${params.attachment.docCategory ?? 'Doc'}] ${params.attachment.name}`
-    : trimmed;
-  const lastMessage = previewText.slice(0, 240);
-
-  await updateDoc(doc(db, 'doc_channels', channelId), {
+  batch.update(doc(db, 'doc_channels', channelId), {
     lastMessage,
     lastUpdatedAt: now
   });
+  await batch.commit();
 }

@@ -45,7 +45,10 @@ export const AdminRoomsTable: React.FC<AdminRoomsTableProps> = ({
 
   return (
     <section className="flex-1 min-w-0 bg-white border border-slate-200 rounded-2xl shadow-sm flex flex-col overflow-hidden">
-      <div className="p-3 border-b border-slate-200 bg-slate-50/70 space-y-2.5 select-none">
+      <div
+        data-tour="tour-rooms-table"
+        className="p-3 border-b border-slate-200 bg-slate-50/70 space-y-2.5 select-none"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             {STATUS_TABS.map((tab) => (

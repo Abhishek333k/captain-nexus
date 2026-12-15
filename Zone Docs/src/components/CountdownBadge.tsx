@@ -1,9 +1,9 @@
 import React from 'react';
 import { DocChannel } from '../types';
-import { formatCountdown, useClockNow } from '../utils/clock';
+import { formatCountdown, parseExpiresAt, useClockNow } from '../utils/clock';
 
 interface CountdownBadgeProps {
-  expiresAt?: number;
+  expiresAt?: unknown;
   status: DocChannel['status'];
   compact?: boolean;
   variant?: 'light' | 'dark';
@@ -59,8 +59,9 @@ ActiveTimerLabel.displayName = 'ActiveTimerLabel';
 
 export const CountdownBadge: React.FC<CountdownBadgeProps> = React.memo(
   ({ expiresAt, status, compact = false, variant = 'light' }) => {
-    if (status === 'active' && typeof expiresAt === 'number') {
-      return <ActiveTimerLabel expiresAt={expiresAt} compact={compact} variant={variant} />;
+    const parsedExpiresAt = parseExpiresAt(expiresAt);
+    if (status === 'active' && parsedExpiresAt !== null) {
+      return <ActiveTimerLabel expiresAt={parsedExpiresAt} compact={compact} variant={variant} />;
     }
     const tone = status === 'frozen' ? 'frozen' : status === 'active' ? 'live' : 'closed';
     const label = status === 'frozen' ? 'Frozen' : status === 'active' ? 'Live' : 'Closed';

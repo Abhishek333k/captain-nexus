@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChannelAttachment, RoomMessagesThreadProps } from '../types';
 import { formatBytes } from '../utils/compression';
 
@@ -18,8 +18,10 @@ export const RoomMessagesThread: React.FC<ExtendedRoomMessagesThreadProps> = ({
   loading = false,
   emptyLabel = 'No messages yet.'
 }) => {
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const lastNewestIdRef = useRef<string | null>(null);
+  const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const newestId = messages.length > 0 ? messages[messages.length - 1]?.id ?? null : null;
@@ -28,6 +30,16 @@ export const RoomMessagesThread: React.FC<ExtendedRoomMessagesThreadProps> = ({
     }
     lastNewestIdRef.current = newestId;
   }, [messages]);
+
+  const handleImageLoad = (isNewest: boolean) => {
+    const container = scrollContainerRef.current;
+    const isNearBottom = container
+      ? container.scrollHeight - container.scrollTop - container.clientHeight < 160
+      : false;
+    if (isNewest || isNearBottom) {
+      endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
 
   const isLight = theme === 'light';
 
@@ -40,7 +52,7 @@ export const RoomMessagesThread: React.FC<ExtendedRoomMessagesThreadProps> = ({
   }
 
   return (
-    <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
+    <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
       {hasEarlier && onLoadEarlier && (
         <div className="flex justify-center">
           <button
@@ -61,8 +73,16 @@ export const RoomMessagesThread: React.FC<ExtendedRoomMessagesThreadProps> = ({
       {messages.length === 0 ? (
         <div className="py-10 text-center text-xs text-slate-400 select-none">{emptyLabel}</div>
       ) : (
-        messages.map((msg) => {
+        messages.map((msg, idx) => {
           const isMine = msg.senderRole === viewerRole;
+          const isNewest = idx === messages.length - 1;
+          const attachmentUrl = msg.attachment?.url ?? '';
+          const isImageAttachment = Boolean(
+            msg.attachment &&
+              (msg.attachment.mimeType?.startsWith('image/') ||
+                attachmentUrl.startsWith('data:image/'))
+          );
+          const hasImageError = Boolean(isImageAttachment && (!attachmentUrl || failedImageIds[msg.id]));
           const bubbleCls = isLight
             ? msg.senderRole === 'admin'
               ? 'bg-amber-50 border-amber-300 text-slate-900'
@@ -91,51 +111,104 @@ export const RoomMessagesThread: React.FC<ExtendedRoomMessagesThreadProps> = ({
 
                 {msg.attachment && (
                   <div className="mb-2">
-                    <button
-                      type="button"
-                      onClick={() => onPreviewAttachment(msg.attachment!)}
-                      className={`w-full text-left cursor-pointer rounded-xl overflow-hidden border transition-colors select-none block ${
-                        isLight
-                          ? 'border-slate-200 bg-slate-50 hover:border-amber-400'
-                          : 'border-slate-700/80 bg-slate-950/70 hover:border-amber-400'
-                      }`}
-                    >
-                      {msg.attachment.docCategory && (
-                        <div
-                          className={`px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider border-b ${
-                            isLight
-                              ? 'bg-amber-100/70 text-amber-900 border-amber-200'
-                              : 'bg-amber-400/15 text-amber-300 border-slate-800'
-                          }`}
-                        >
-                          {msg.attachment.docCategory}
-                        </div>
-                      )}
-                      {msg.attachment.mimeType?.startsWith('image/') ? (
-                        <img
-                          src={msg.attachment.url}
-                          alt={msg.attachment.name}
-                          loading="lazy"
-                          decoding="async"
-                          className="max-h-56 w-full object-cover"
-                        />
-                      ) : (
-                        <div className="p-3 flex items-center gap-2">
-                          <span className="text-lg">📄</span>
+                    {hasImageError ? (
+                      <div
+                        className={`w-full rounded-xl overflow-hidden border ${
+                          isLight
+                            ? 'border-slate-200 bg-slate-50 text-slate-800'
+                            : 'border-slate-700/80 bg-slate-950/70 text-slate-200'
+                        }`}
+                      >
+                        {msg.attachment.docCategory && (
+                          <div
+                            className={`px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider border-b ${
+                              isLight
+                                ? 'bg-amber-100/70 text-amber-900 border-amber-200'
+                                : 'bg-amber-400/15 text-amber-300 border-slate-800'
+                            }`}
+                          >
+                            {msg.attachment.docCategory}
+                          </div>
+                        )}
+                        <div className="p-3 flex items-center justify-between gap-3">
                           <div className="min-w-0">
-                            <div className={`font-bold text-xs truncate ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                              {msg.attachment.name}
+                            <div className="font-bold text-xs truncate">
+                              {msg.attachment.name || 'Attached image'}
                             </div>
-                            <div className={`text-[10px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                              PDF • {formatBytes(msg.attachment.compressedBytes ?? 0)}
+                            <div
+                              className={`text-[11px] mt-0.5 ${
+                                isLight ? 'text-slate-600' : 'text-slate-400'
+                              }`}
+                            >
+                              Image preview unavailable on this device.
                             </div>
                           </div>
+                          {attachmentUrl && (
+                            <a
+                              href={attachmentUrl}
+                              download={msg.attachment.name || 'document-image'}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1.5 rounded-lg bg-[#F9C80E] hover:bg-amber-400 text-slate-950 text-[11px] font-black shrink-0 select-none"
+                            >
+                              Download
+                            </a>
+                          )}
                         </div>
-                      )}
-                    </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onPreviewAttachment(msg.attachment!)}
+                        className={`w-full text-left cursor-pointer rounded-xl overflow-hidden border transition-colors select-none block ${
+                          isLight
+                            ? 'border-slate-200 bg-slate-50 hover:border-amber-400'
+                            : 'border-slate-700/80 bg-slate-950/70 hover:border-amber-400'
+                        }`}
+                      >
+                        {msg.attachment.docCategory && (
+                          <div
+                            className={`px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider border-b ${
+                              isLight
+                                ? 'bg-amber-100/70 text-amber-900 border-amber-200'
+                                : 'bg-amber-400/15 text-amber-300 border-slate-800'
+                            }`}
+                          >
+                            {msg.attachment.docCategory}
+                          </div>
+                        )}
+                        {isImageAttachment ? (
+                          <img
+                            src={attachmentUrl}
+                            alt={msg.attachment.name}
+                            loading={attachmentUrl.startsWith('data:') ? 'eager' : 'lazy'}
+                            decoding="async"
+                            onLoad={() => handleImageLoad(isNewest)}
+                            onError={() =>
+                              setFailedImageIds((prev) =>
+                                prev[msg.id] ? prev : { ...prev, [msg.id]: true }
+                              )
+                            }
+                            className="max-h-56 w-full object-cover"
+                          />
+                        ) : (
+                          <div className="p-3 flex items-center gap-2">
+                            <span className="text-lg">📄</span>
+                            <div className="min-w-0">
+                              <div className={`font-bold text-xs truncate ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                                {msg.attachment.name}
+                              </div>
+                              <div className={`text-[10px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                                PDF • {formatBytes(msg.attachment.compressedBytes ?? 0)}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </button>
+                    )}
 
                     {(viewerRole === 'agent' || viewerRole === 'admin') &&
-                      msg.attachment.mimeType?.startsWith('image/') && (
+                      isImageAttachment && (
                         <div className="mt-1.5 flex justify-end">
                           <button
                             type="button"

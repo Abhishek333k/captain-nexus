@@ -1,12 +1,12 @@
 import React from 'react';
-import { DocsSessionUser } from '../types';
+import { CaptainSignOutReason, DocsSessionUser } from '../types';
 import { AdminDashboard } from './admin/AdminDashboard';
 import { CaptainPortal } from './CaptainPortal';
 import { ExecutivePortal } from './ExecutivePortal';
 
 interface ChannelWorkspaceProps {
   user: DocsSessionUser;
-  onSignOut: () => void;
+  onSignOut: (reason?: CaptainSignOutReason) => void;
 }
 
 export const ChannelWorkspace: React.FC<ChannelWorkspaceProps> = ({ user, onSignOut }) => {

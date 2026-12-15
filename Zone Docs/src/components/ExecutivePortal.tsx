@@ -4,14 +4,22 @@ import { db } from '../firebase';
 import { useRoomMessages } from '../hooks/useRoomMessages';
 import { ChannelAttachment, DocChannel, DocsSessionUser } from '../types';
 import { CAPTAIN_BLOCKLIST_COLLECTION, isCaptainPhoneBlocked } from '../utils/blocklist';
+import { parseExpiresAt } from '../utils/clock';
 import { prepareAttachmentUpload, sendChannelMessage } from '../utils/compression';
+import { getLanguageOption } from '../utils/i18n';
 import { normalizeCaptainPhone } from '../utils/phone';
 import { CaptainBlocklistModal } from './CaptainBlocklistModal';
+import { BugReportModal } from './BugReportModal';
 import { CaptainExpiryWatcher } from './CaptainExpiryWatcher';
 import { CountdownBadge } from './CountdownBadge';
 import { ExecutiveCreateRoomForm } from './ExecutiveCreateRoomForm';
 import { MediaPreviewModal } from './MediaPreviewModal';
 import { RoomMessagesThread } from './RoomMessagesThread';
+import { ToolsTabId, ToolsWorkspace } from './ToolsWorkspace';
+import { GuideWorkspace } from './GuideWorkspace';
+import HardRefreshFab from './HardRefreshFab';
+import PortalHelpModal, { PORTAL_UPDATE_VERSION } from './PortalHelpModal';
+import type { TourStepConfig } from '../utils/tourRegistry';
 
 interface ExecutivePortalProps {
   user: DocsSessionUser;
@@ -50,12 +58,43 @@ export const ExecutivePortal: React.FC<ExecutivePortalProps> = ({ user, onSignOu
   const [isSending, setIsSending] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [isBlocklistOpen, setIsBlocklistOpen] = useState(false);
+  const [activeView, setActiveView] = useState<'rooms' | 'tools' | 'guide'>('rooms');
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [tourToolsSubTab, setTourToolsSubTab] = useState<ToolsTabId | null>(null);
+  const [activeTourStepId, setActiveTourStepId] = useState<string | null>(null);
+  const tourSavedChannelRef = useRef<string | null>(null);
+  const activeChannelIdRef = useRef<string | null>(null);
+  activeChannelIdRef.current = activeChannelId;
+  const [hasUnseenUpdate, setHasUnseenUpdate] = useState(() => {
+    try {
+      return localStorage.getItem('allydocs_seen_update_agent') !== PORTAL_UPDATE_VERSION;
+    } catch {
+      return false;
+    }
+  });
+
+  const [isBugReportOpen, setIsBugReportOpen] = useState(false);
   const [isCaptainBlockedInRoom, setIsCaptainBlockedInRoom] = useState(false);
   const [previewState, setPreviewState] = useState<{
     attachment: ChannelAttachment;
     autoExtractOcr: boolean;
     docCategoryHint?: string;
   } | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (isHelpOpen) { setIsHelpOpen(false); return; }
+      if (isBugReportOpen) { setIsBugReportOpen(false); return; }
+      if (isBlocklistOpen) { setIsBlocklistOpen(false); return; }
+      if (previewState) { setPreviewState(null); return; }
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isHelpOpen, isBugReportOpen, isBlocklistOpen, previewState]);
   const [, setExpiryVersion] = useState(0);
   const sendingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -120,12 +159,12 @@ export const ExecutivePortal: React.FC<ExecutivePortalProps> = ({ user, onSignOu
 
   const { messages, loading, error, hasEarlier, loadingEarlier, loadEarlier } = useRoomMessages(
     activeChannel,
-    { pageSize: 100 }
+    { pageSize: 50 }
   );
+  const parsedExpiresAt = parseExpiresAt(activeChannel?.expiresAt);
   const isExpiredNow =
     activeChannel?.status === 'active' &&
-    typeof activeChannel.expiresAt === 'number' &&
-    Date.now() >= activeChannel.expiresAt;
+    (parsedExpiresAt === null || Date.now() >= parsedExpiresAt);
   const isWritable =
     activeChannel !== null &&
     activeChannel.status === 'active' &&
@@ -133,6 +172,10 @@ export const ExecutivePortal: React.FC<ExecutivePortalProps> = ({ user, onSignOu
     !isCaptainBlockedInRoom;
 
   const handleCloseSession = async (ch: DocChannel) => {
+    if (ch.status === 'frozen') {
+      setStatusNote('This room is frozen by Admin and cannot be modified.');
+      return;
+    }
     const now = Date.now();
     try {
       await updateDoc(doc(db, 'doc_channels', ch.id), {
@@ -204,7 +247,9 @@ export const ExecutivePortal: React.FC<ExecutivePortalProps> = ({ user, onSignOu
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !activeChannel || !isWritable) return;
+    if (!activeChannel || isUploading || sendingRef.current) return;
+    if (!file || !isWritable) return;
+    sendingRef.current = true;
     setIsUploading(true);
     setStatusNote(null);
     try {
@@ -219,6 +264,7 @@ export const ExecutivePortal: React.FC<ExecutivePortalProps> = ({ user, onSignOu
     } catch (err: unknown) {
       setStatusNote(formatAgentActionError(err, 'Document upload failed.'));
     } finally {
+      sendingRef.current = false;
       setIsUploading(false);
     }
   };
@@ -239,6 +285,50 @@ export const ExecutivePortal: React.FC<ExecutivePortalProps> = ({ user, onSignOu
     });
   }, []);
 
+  const handleTourSyncStep = useCallback((step: TourStepConfig) => {
+    setActiveTourStepId(step.id);
+    if (step.tab) {
+      setActiveView(step.tab);
+    }
+    if (step.tab === 'tools') {
+      if (step.toolsSubTab === 'merger') {
+        setTourToolsSubTab('merger');
+      } else if (step.toolsSubTab === 'scripts') {
+        setTourToolsSubTab('scripts');
+      } else {
+        setTourToolsSubTab(null);
+      }
+    }
+    const modal = step.agentModal ?? 'none';
+    setIsBugReportOpen(modal === 'bug-report');
+    setIsBlocklistOpen(modal === 'blocklist');
+
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    if (step.id === 'agent-create-room' && isMobile) {
+      if (activeChannelIdRef.current !== null && tourSavedChannelRef.current === null) {
+        tourSavedChannelRef.current = activeChannelIdRef.current;
+        setActiveChannelId(null);
+      }
+    } else if (tourSavedChannelRef.current !== null) {
+      const savedChannelId = tourSavedChannelRef.current;
+      tourSavedChannelRef.current = null;
+      setActiveChannelId(savedChannelId);
+    }
+  }, []);
+
+  const handleTourTeardown = useCallback(() => {
+    setActiveTourStepId(null);
+    setIsBugReportOpen(false);
+    setIsBlocklistOpen(false);
+    setTourToolsSubTab(null);
+    setActiveView('rooms');
+    if (tourSavedChannelRef.current !== null) {
+      const savedChannelId = tourSavedChannelRef.current;
+      tourSavedChannelRef.current = null;
+      setActiveChannelId(savedChannelId);
+    }
+  }, []);
+
   return (
     <div className="flex flex-col h-screen h-[100dvh] bg-slate-50 text-slate-900 select-none overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <CaptainExpiryWatcher
@@ -247,7 +337,7 @@ export const ExecutivePortal: React.FC<ExecutivePortalProps> = ({ user, onSignOu
         onExpire={() => setExpiryVersion((n) => n + 1)}
       />
 
-      <header className="h-14 px-4 border-b border-amber-400 bg-[#F9C80E] text-slate-950 flex items-center justify-between gap-2 shrink-0 shadow-sm select-none">
+      <header className="min-h-14 py-1.5 px-3 sm:px-4 border-b border-amber-400 bg-[#F9C80E] text-slate-950 flex flex-wrap items-center justify-between gap-2 shrink-0 shadow-sm select-none">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-slate-950 text-[#F9C80E] shrink-0">
             Executive
@@ -257,7 +347,75 @@ export const ExecutivePortal: React.FC<ExecutivePortalProps> = ({ user, onSignOu
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div
+            role="tablist"
+            aria-label="Portal View"
+            className="flex items-center gap-0.5 rounded-xl bg-white border border-slate-300 p-0.5 select-none"
+          >
+            <button
+              type="button"
+              role="tab"
+              data-tour="tour-rooms"
+              aria-selected={activeView === 'rooms'}
+              onClick={() => setActiveView('rooms')}
+              className={`px-3 py-1 rounded-lg text-xs cursor-pointer transition-colors select-none ${
+                activeView === 'rooms'
+                  ? 'bg-[#F9C80E] text-slate-950 font-black shadow-sm'
+                  : 'text-slate-700 hover:bg-slate-100 font-extrabold'
+              }`}
+            >
+              Rooms
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-tour="tour-tools"
+              aria-selected={activeView === 'tools'}
+              onClick={() => setActiveView('tools')}
+              className={`px-3 py-1 rounded-lg text-xs cursor-pointer transition-colors select-none ${
+                activeView === 'tools'
+                  ? 'bg-[#F9C80E] text-slate-950 font-black shadow-sm'
+                  : 'text-slate-700 hover:bg-slate-100 font-extrabold'
+              }`}
+            >
+              Tools
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-tour="tour-guide"
+              aria-selected={activeView === 'guide'}
+              onClick={() => setActiveView('guide')}
+              className={`px-3 py-1 rounded-lg text-xs cursor-pointer transition-colors select-none ${
+                activeView === 'guide'
+                  ? 'bg-[#F9C80E] text-slate-950 font-black shadow-sm'
+                  : 'text-slate-700 hover:bg-slate-100 font-extrabold'
+              }`}
+            >
+              Guide
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => { setIsHelpOpen(true); setHasUnseenUpdate(false); }}
+            title="Portal Guide & Shortcuts (?)"
+            aria-label="Portal Guide"
+            className="relative w-8 h-8 rounded-xl bg-white hover:bg-amber-50 border border-slate-300 text-slate-900 text-xs font-black cursor-pointer transition-colors select-none flex items-center justify-center"
+          >
+            ?
+            {hasUnseenUpdate && (
+              <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 border-2 border-white" />
+            )}
+          </button>
+          <button
+            type="button"
+            data-tour="tour-bug"
+            onClick={() => setIsBugReportOpen(true)}
+            className="px-3 py-1.5 rounded-xl bg-white hover:bg-amber-50 border border-slate-300 text-slate-900 text-xs font-extrabold cursor-pointer transition-colors select-none"
+          >
+            Report Bug
+          </button>
           <button
             type="button"
             onClick={() => setIsBlocklistOpen(true)}
@@ -291,17 +449,22 @@ export const ExecutivePortal: React.FC<ExecutivePortalProps> = ({ user, onSignOu
         </div>
       )}
 
-      <div className="flex-1 flex overflow-hidden">
+      <div
+        className={`${
+          activeView === 'rooms' ? 'flex' : 'hidden'
+        } flex-1 min-h-0 overflow-hidden`}
+      >
         <aside
           className={`${
             activeChannelId ? 'hidden md:flex' : 'flex'
-          } w-full md:w-80 lg:w-96 border-r border-slate-200 bg-white flex-col shrink-0`}
+          } w-full md:w-80 lg:w-96 min-h-0 border-r border-slate-200 bg-white flex-col shrink-0`}
         >
           <ExecutiveCreateRoomForm
             user={user}
             onCreated={setActiveChannelId}
             onError={setStatusNote}
             hasSelectedRoom={Boolean(activeChannelId)}
+            forceExpanded={isHelpOpen && activeTourStepId === 'agent-create-room'}
           />
 
           <div className="p-3 border-b border-slate-200 bg-white">
@@ -359,7 +522,7 @@ export const ExecutivePortal: React.FC<ExecutivePortalProps> = ({ user, onSignOu
         <main
           className={`${
             activeChannelId ? 'flex' : 'hidden md:flex'
-          } flex-1 flex-col bg-slate-50 min-w-0`}
+          } flex-1 min-h-0 overflow-hidden flex-col bg-slate-50 min-w-0`}
         >
           {!activeChannel ? (
             <div className="flex-1 flex items-center justify-center p-6 text-center text-slate-500 text-xs select-none">
@@ -386,6 +549,24 @@ export const ExecutivePortal: React.FC<ExecutivePortalProps> = ({ user, onSignOu
                       <span className="font-bold text-amber-800">{activeChannel.disposition}</span>
                       {activeChannel.dispositionNote ? ` — ${activeChannel.dispositionNote}` : ''}
                     </div>
+                    {(() => {
+                      const langOpt = getLanguageOption(activeChannel.captainLanguage);
+                      if (!langOpt) return null;
+                      const romanized: Record<string, { camera: string; gallery: string; send: string }> = {
+                        en: { camera: 'Camera', gallery: 'Gallery / Files', send: 'Send' },
+                        te: { camera: 'Kemera', gallery: 'Gallery / Files', send: 'Pampandi' },
+                        hi: { camera: 'Camera', gallery: 'Gallery / Files', send: 'Bhejein' },
+                        ta: { camera: 'Camera', gallery: 'Gallery / Files', send: 'Anuppunga' },
+                        kn: { camera: 'Camera', gallery: 'Gallery / Files', send: 'Kaluhisi' },
+                        ml: { camera: 'Camera', gallery: 'Gallery / Files', send: 'Ayakkuka' }
+                      };
+                      const r = romanized[langOpt.code] ?? romanized.en;
+                      return (
+                        <div className="mt-1 inline-flex items-center px-2 py-0.5 rounded-full bg-slate-100/90 border border-slate-200/80 text-[10px] text-slate-500 font-medium select-text">
+                          Captain UI: {langOpt.englishLabel} ({langOpt.code}) • Camera: &ldquo;{r.camera}&rdquo; • Gallery: &ldquo;{r.gallery}&rdquo; • Send: &ldquo;{r.send}&rdquo;
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -455,7 +636,7 @@ export const ExecutivePortal: React.FC<ExecutivePortalProps> = ({ user, onSignOu
                 />
                 <button
                   type="button"
-                  disabled={isUploading || !isWritable}
+                  disabled={isUploading || isSending || !isWritable}
                   onClick={() => fileInputRef.current?.click()}
                   className="px-3 py-2 rounded-xl bg-white hover:bg-amber-50 border border-slate-300 text-xs font-bold text-slate-900 cursor-pointer disabled:opacity-50 select-none"
                 >
@@ -495,6 +676,18 @@ export const ExecutivePortal: React.FC<ExecutivePortalProps> = ({ user, onSignOu
         </main>
       </div>
 
+      {activeView === 'tools' && (
+        <ToolsWorkspace
+          role="agent"
+          onBackToRoom={() => setActiveView('rooms')}
+          activeTool={isHelpOpen ? tourToolsSubTab : undefined}
+          onActiveToolChange={isHelpOpen ? setTourToolsSubTab : undefined}
+        />
+      )}
+      {activeView === 'guide' && (
+        <GuideWorkspace onBackToRooms={() => setActiveView('rooms')} />
+      )}
+
       <CaptainBlocklistModal
         isOpen={isBlocklistOpen}
         mode="agent"
@@ -509,6 +702,23 @@ export const ExecutivePortal: React.FC<ExecutivePortalProps> = ({ user, onSignOu
         docCategoryHint={previewState?.docCategoryHint}
         onClose={() => setPreviewState(null)}
       />
+
+      {isBugReportOpen && (
+        <BugReportModal user={user} onClose={() => setIsBugReportOpen(false)} />
+      )}
+      <PortalHelpModal
+        role="agent"
+        isOpen={isHelpOpen}
+        onClose={() => setIsHelpOpen(false)}
+        onStepTarget={(target) => {
+          if (target === 'tour-rooms') setActiveView('rooms');
+          else if (target === 'tour-tools') setActiveView('tools');
+          else if (target === 'tour-guide') setActiveView('guide');
+        }}
+        onSyncStep={handleTourSyncStep}
+        onTeardown={handleTourTeardown}
+      />
+      <HardRefreshFab />
     </div>
   );
 };

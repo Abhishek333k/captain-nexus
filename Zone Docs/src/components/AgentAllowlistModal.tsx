@@ -11,10 +11,25 @@ interface AccessEntry {
 interface AgentAllowlistModalProps {
   isOpen?: boolean;
   onClose: () => void;
+  activeTab?: 'allowlist' | 'blocklist';
+  onTabChange?: (tab: 'allowlist' | 'blocklist') => void;
 }
 
-export const AgentAllowlistModal: React.FC<AgentAllowlistModalProps> = ({ isOpen = true, onClose }) => {
-  const [tab, setTab] = useState<'allowlist' | 'blocklist'>('allowlist');
+export const AgentAllowlistModal: React.FC<AgentAllowlistModalProps> = ({
+  isOpen = true,
+  onClose,
+  activeTab: controlledTab,
+  onTabChange
+}) => {
+  const [internalTab, setInternalTab] = useState<'allowlist' | 'blocklist'>('allowlist');
+  const tab = controlledTab ?? internalTab;
+  const handleTabSelect = (next: 'allowlist' | 'blocklist') => {
+    if (controlledTab === undefined) {
+      setInternalTab(next);
+    }
+    onTabChange?.(next);
+    setError(null);
+  };
   const [allowlist, setAllowlist] = useState<AccessEntry[]>([]);
   const [blocklist, setBlocklist] = useState<AccessEntry[]>([]);
   const [emailInput, setEmailInput] = useState('');
@@ -102,17 +117,17 @@ export const AgentAllowlistModal: React.FC<AgentAllowlistModalProps> = ({ isOpen
           <button type="button" onClick={onClose} className="w-8 h-8 rounded-xl bg-slate-950 text-white text-xs font-bold cursor-pointer select-none">✕</button>
         </div>
 
-        <div className="grid grid-cols-2 gap-1 p-2 bg-slate-100 border-b border-slate-200">
+        <div data-tour="tour-access-tabs" className="grid grid-cols-2 gap-1 p-2 bg-slate-100 border-b border-slate-200">
           <button
             type="button"
-            onClick={() => { setTab('allowlist'); setError(null); }}
+            onClick={() => handleTabSelect('allowlist')}
             className={`py-2 rounded-xl text-xs font-bold cursor-pointer select-none ${tab === 'allowlist' ? 'bg-emerald-600 text-white shadow' : 'text-slate-600 hover:text-slate-900'}`}
           >
             Allowlist ({allowlist.length})
           </button>
           <button
             type="button"
-            onClick={() => { setTab('blocklist'); setError(null); }}
+            onClick={() => handleTabSelect('blocklist')}
             className={`py-2 rounded-xl text-xs font-bold cursor-pointer select-none ${tab === 'blocklist' ? 'bg-rose-600 text-white shadow' : 'text-slate-600 hover:text-slate-900'}`}
           >
             Blocklist ({blocklist.length})
@@ -123,7 +138,7 @@ export const AgentAllowlistModal: React.FC<AgentAllowlistModalProps> = ({ isOpen
           <div className="px-4 py-2 bg-rose-50 border-b border-rose-200 text-rose-800 text-xs font-medium">{error}</div>
         )}
 
-        <form onSubmit={handleAdd} className="p-4 border-b border-slate-200 bg-slate-50 space-y-2">
+        <form data-tour="tour-access-form" onSubmit={handleAdd} className="p-4 border-b border-slate-200 bg-slate-50 space-y-2">
           <div className="flex gap-2">
             <input
               type="email" required placeholder="executive@ally.rapido.bike" value={emailInput}

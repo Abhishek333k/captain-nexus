@@ -14,6 +14,12 @@ const mockQuery = vi.fn((...args: unknown[]) => ({ args }));
 const mockWhere = vi.fn((...args: unknown[]) => ({ where: args }));
 const mockOrderBy = vi.fn((...args: unknown[]) => ({ orderBy: args }));
 const mockLimit = vi.fn((n: number) => ({ limit: n }));
+const mockSignInAnonymously = vi.fn();
+
+const mockAuthState = vi.hoisted(() => ({
+  __mockAuth: true,
+  currentUser: null as { uid: string; isAnonymous: boolean } | null
+}));
 
 const mockIsCaptainPhoneBlocked = vi.fn();
 const mockBlockCaptainPhone = vi.fn();
@@ -25,12 +31,42 @@ const mockTerminateOcrWorker = vi.fn();
 const mockCopyTextToClipboard = vi.fn();
 const mockTesseractCreateWorker = vi.fn();
 
+const mockIsNativePlatform = vi.fn(() => false);
+const mockCameraCheckPermissions = vi.fn();
+const mockCameraRequestPermissions = vi.fn();
+const mockCameraGetPhoto = vi.fn();
+
+const mockUseRoomMessages = vi.fn();
+const mockPrepareAttachmentUpload = vi.fn();
+const mockSendChannelMessage = vi.fn();
+
 vi.mock('tesseract.js', () => ({
   createWorker: (...args: unknown[]) => mockTesseractCreateWorker(...args)
 }));
 
+vi.mock('@capacitor/core', () => ({
+  Capacitor: {
+    isNativePlatform: () => mockIsNativePlatform()
+  }
+}));
+
+vi.mock('@capacitor/camera', () => ({
+  Camera: {
+    checkPermissions: (...args: unknown[]) => mockCameraCheckPermissions(...args),
+    requestPermissions: (...args: unknown[]) => mockCameraRequestPermissions(...args),
+    getPhoto: (...args: unknown[]) => mockCameraGetPhoto(...args)
+  },
+  CameraResultType: {
+    DataUrl: 'dataUrl'
+  },
+  CameraSource: {
+    Camera: 'CAMERA',
+    Photos: 'PHOTOS'
+  }
+}));
+
 vi.mock('../firebase', () => ({
-  auth: { __mockAuth: true },
+  auth: mockAuthState,
   db: { __mockDb: true },
   storage: { __mockStorage: true }
 }));
@@ -39,6 +75,7 @@ vi.mock('firebase/auth', () => ({
   GoogleAuthProvider: vi.fn(() => ({ setCustomParameters: vi.fn() })),
   signInWithPopup: vi.fn(),
   signInWithRedirect: vi.fn(),
+  signInAnonymously: (...args: unknown[]) => mockSignInAnonymously(...args),
   onAuthStateChanged: vi.fn(() => vi.fn()),
   signOut: vi.fn().mockResolvedValue(undefined)
 }));
@@ -79,26 +116,32 @@ vi.mock('../utils/clipboard', () => ({
   copyTextToClipboard: (text: string) => mockCopyTextToClipboard(text)
 }));
 
+vi.mock('../utils/compression', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../utils/compression')>();
+  return {
+    ...actual,
+    prepareAttachmentUpload: (...args: Parameters<typeof actual.prepareAttachmentUpload>) =>
+      mockPrepareAttachmentUpload(...args),
+    sendChannelMessage: (...args: Parameters<typeof actual.sendChannelMessage>) =>
+      mockSendChannelMessage(...args)
+  };
+});
+
 vi.mock('../hooks/useRoomMessages', () => ({
-  useRoomMessages: () => ({
-    messages: [],
-    loading: false,
-    error: null,
-    hasEarlier: false,
-    loadingEarlier: false,
-    loadEarlier: vi.fn(),
-    refresh: vi.fn()
-  })
+  useRoomMessages: (...args: unknown[]) => mockUseRoomMessages(...args)
 }));
 
 import { resolveSiteRole } from '../App';
 import { BetaOcrPanel } from '../components/BetaOcrPanel';
 import { CaptainBlocklistModal } from '../components/CaptainBlocklistModal';
+import { CaptainPortal } from '../components/CaptainPortal';
 import { CaptainUploadControls } from '../components/CaptainUploadControls';
 import { ExecutiveCreateRoomForm } from '../components/ExecutiveCreateRoomForm';
 import { ExecutivePortal } from '../components/ExecutivePortal';
+import { ImageMergerWorkspace } from '../components/ImageMergerWorkspace';
 import { LoginGate } from '../components/LoginGate';
 import { RoomMessagesThread } from '../components/RoomMessagesThread';
+import type { DocChannel } from '../types';
 
 const SAMPLE_BLOCK_ENTRIES: CaptainBlockEntry[] = [
   {
@@ -126,9 +169,84 @@ const AGENT_USER: DocsSessionUser = {
   email: 'asha@ally.rapido.bike'
 };
 
+const CAPTAIN_USER: DocsSessionUser = {
+  uid: 'captain_9347008871',
+  role: 'captain',
+  displayName: 'Captain 8871',
+  phone: '9347008871',
+  sessionToken: 'tok_1'
+};
+
+function makeChannelDoc(id: string, data: Omit<DocChannel, 'id'>) {
+  return {
+    id,
+    data: () => data
+  };
+}
+
+async function withMockImageAndCanvas(fn: () => Promise<void>): Promise<void> {
+  const originalImage = globalThis.Image;
+  const originalGetContext = HTMLCanvasElement.prototype.getContext;
+  const originalToBlob = HTMLCanvasElement.prototype.toBlob;
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+
+  let urlCounter = 0;
+  URL.createObjectURL = vi.fn(() => `blob:mock-${++urlCounter}`);
+  URL.revokeObjectURL = vi.fn();
+
+  class MockImage {
+    naturalWidth = 400;
+    naturalHeight = 300;
+    width = 400;
+    height = 300;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+
+    set src(_value: string) {
+      queueMicrotask(() => {
+        this.onload?.();
+      });
+    }
+  }
+
+  globalThis.Image = MockImage as unknown as typeof Image;
+  HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
+    fillStyle: '#ffffff',
+    fillRect: vi.fn(),
+    drawImage: vi.fn()
+  })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.toBlob = vi.fn((cb: BlobCallback, mimeType?: string) => {
+    cb(new Blob(['merged-img-bytes'], { type: mimeType ?? 'image/png' }));
+  }) as unknown as typeof HTMLCanvasElement.prototype.toBlob;
+
+  try {
+    await fn();
+  } finally {
+    cleanup();
+    globalThis.Image = originalImage;
+    HTMLCanvasElement.prototype.getContext = originalGetContext;
+    HTMLCanvasElement.prototype.toBlob = originalToBlob;
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  }
+}
+
 describe('Zone Docs UI Smoke & Acceptance Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAuthState.currentUser = null;
+    mockIsNativePlatform.mockReturnValue(false);
+    mockSignInAnonymously.mockResolvedValue({ user: { uid: 'anon_1', isAnonymous: true } });
+    mockUseRoomMessages.mockReturnValue({
+      messages: [],
+      loading: false,
+      error: null,
+      hasEarlier: false,
+      loadingEarlier: false,
+      loadEarlier: vi.fn(),
+      refresh: vi.fn()
+    });
     Element.prototype.scrollIntoView = vi.fn();
     mockTerminateOcrWorker.mockResolvedValue(undefined);
     mockCopyTextToClipboard.mockResolvedValue(true);
@@ -139,8 +257,18 @@ describe('Zone Docs UI Smoke & Acceptance Tests', () => {
       }
     );
     mockOnSnapshot.mockImplementation(
-      (_target: unknown, onNext: (snap: { forEach: (cb: () => void) => void; exists: () => boolean }) => void) => {
+      (
+        _target: unknown,
+        onNext: (snap: {
+          metadata?: { fromCache: boolean };
+          empty?: boolean;
+          forEach: (cb: () => void) => void;
+          exists: () => boolean;
+        }) => void
+      ) => {
         onNext({
+          metadata: { fromCache: false },
+          empty: true,
           forEach: () => {},
           exists: () => false
         });
@@ -150,6 +278,7 @@ describe('Zone Docs UI Smoke & Acceptance Tests', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     cleanup();
   });
 
@@ -892,6 +1021,600 @@ describe('Zone Docs UI Smoke & Acceptance Tests', () => {
       expect(screen.queryByRole('table')).toBeNull();
       expect(screen.queryByRole('button', { name: 'Copy All' })).toBeNull();
       expect(screen.getByText('Faint illegible note')).toBeInTheDocument();
+    });
+  });
+
+  describe('M5 R1: Dedicated Tools Workspace & Standalone Image Merger', () => {
+    it('renders standalone ImageMergerWorkspace with queue reordering, layout/bg/format options, theme, and Use in Active Room', async () => {
+      const onSendToRoom = vi.fn().mockResolvedValue(undefined);
+
+      await withMockImageAndCanvas(async () => {
+        const { container } = render(
+          <ImageMergerWorkspace onSendToRoom={onSendToRoom} canSendToRoom={true} />
+        );
+
+        expect(screen.getByRole('heading', { name: 'Image Merger' })).toBeInTheDocument();
+        const addBtn = screen.getByRole('button', { name: '+ Add Photos' });
+        expect(addBtn.className).toContain('bg-[#F9C80E]');
+        expect(addBtn.className).toContain('select-none');
+
+        const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+        expect(fileInput).toHaveAttribute('accept', 'image/jpeg,image/png,image/webp');
+
+        const front = new File(['front'], 'front.jpg', { type: 'image/jpeg' });
+        const back = new File(['back'], 'back.png', { type: 'image/png' });
+        fireEvent.change(fileInput, { target: { files: [front, back] } });
+
+        await waitFor(() => {
+          expect(screen.getByText('Photo Order (2)')).toBeInTheDocument();
+          expect(screen.getByText('400 × 612 px')).toBeInTheDocument();
+        });
+
+        // Reorder Back above Front
+        const moveBackUp = screen.getByRole('button', { name: 'Move back.png up' });
+        expect(moveBackUp).toBeEnabled();
+        expect(screen.getByRole('button', { name: 'Move front.jpg up' })).toBeDisabled();
+        fireEvent.click(moveBackUp);
+
+        const listItems = container.querySelectorAll('li');
+        expect(listItems[0].textContent).toContain('#1');
+        expect(listItems[0].textContent).toContain('back.png');
+        expect(listItems[1].textContent).toContain('#2');
+        expect(listItems[1].textContent).toContain('front.jpg');
+
+        // Layout, gap, background, format controls
+        fireEvent.click(screen.getByRole('button', { name: 'Side by Side' }));
+        fireEvent.click(screen.getByRole('button', { name: '24px' }));
+        await waitFor(() => {
+          expect(screen.getByText('824 × 300 px')).toBeInTheDocument();
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: /Soft Gray/i }));
+        expect(screen.getByText('Selected: Soft Gray (#F1F5F9)')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'JPG' }));
+
+        const useBtn = screen.getByRole('button', { name: 'Use in Active Room' });
+        expect(useBtn).toBeEnabled();
+        expect(useBtn.className).toContain('select-none');
+        fireEvent.click(useBtn);
+
+        await waitFor(() => {
+          expect(onSendToRoom).toHaveBeenCalledTimes(1);
+        });
+        const sentFile = onSendToRoom.mock.calls[0][0] as File;
+        expect(sentFile.name).toBe('merged-document.jpg');
+        expect(sentFile.type).toBe('image/jpeg');
+      });
+    });
+
+    it('renders CaptainPortal segmented Upload Room | Tools switcher, multi-tab ToolsWorkspace, and Use in Active Room flow', async () => {
+      const now = Date.now();
+      const channelDoc = makeChannelDoc('9347008871__asha_ally_rapido_bike', {
+        captainPhone: '9347008871',
+        captainName: 'Captain 8871',
+        agentEmail: 'asha@ally.rapido.bike',
+        agentName: 'Asha Support',
+        status: 'active',
+        disposition: 'Camera / Hardware Error in App',
+        activeSessionToken: 'tok_1',
+        lastUpdatedAt: now,
+        createdAt: now - 60_000,
+        expiresAt: now + 600_000
+      });
+
+      mockOnSnapshot.mockImplementation((target: { args?: Array<{ name?: string }> }, onNext: (s: unknown) => void) => {
+        if (target?.args?.[0]?.name === 'doc_channels') {
+          onNext({
+            metadata: { fromCache: false },
+            empty: false,
+            forEach: (cb: (d: unknown) => void) => cb(channelDoc),
+            exists: () => false
+          });
+        } else {
+          onNext({ exists: () => false, data: () => ({}), forEach: () => {} });
+        }
+        return vi.fn();
+      });
+
+      mockPrepareAttachmentUpload.mockResolvedValueOnce({
+        name: 'merged-document.png',
+        mimeType: 'image/png',
+        url: 'data:image/png;base64,MERGED',
+        originalBytes: 12000,
+        compressedBytes: 8000
+      });
+      mockSendChannelMessage.mockResolvedValueOnce(undefined);
+
+      await withMockImageAndCanvas(async () => {
+        const { container } = render(<CaptainPortal user={CAPTAIN_USER} onSignOut={vi.fn()} />);
+
+        const roomTab = screen.getByRole('tab', { name: 'Upload Room' });
+        const toolsTab = screen.getByRole('tab', { name: 'Tools' });
+        expect(roomTab).toHaveAttribute('aria-selected', 'true');
+        expect(toolsTab).toHaveAttribute('aria-selected', 'false');
+
+        // Type draft before switching to verify Upload Room stays mounted while hidden
+        const draftInput = screen.getByPlaceholderText('Type a message...') as HTMLInputElement;
+        fireEvent.change(draftInput, { target: { value: 'Front and back combined' } });
+
+        fireEvent.click(toolsTab);
+        expect(toolsTab).toHaveAttribute('aria-selected', 'true');
+        expect(screen.getByRole('button', { name: 'All Tools' })).toBeInTheDocument();
+        expect(screen.getAllByRole('button', { name: /Image Merger/i }).length).toBeGreaterThan(0);
+        expect(screen.getAllByRole('button', { name: /Photo Guide/i }).length).toBeGreaterThan(0);
+        expect(screen.getAllByRole('button', { name: /Support & Info/i }).length).toBeGreaterThan(0);
+
+        // Open Photo Guide from Tools Hub, then return via All Tools
+        fireEvent.click(screen.getAllByRole('button', { name: /Photo Guide/i })[0]);
+        expect(screen.getByText('How to Capture Sharp Document Photos')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'All Tools' }));
+
+        fireEvent.click(screen.getAllByRole('button', { name: /Support & Info/i })[0]);
+        expect(screen.getByText('support@silenvault.com')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', '/privacy');
+        expect(screen.getByRole('link', { name: 'Terms of Service' })).toHaveAttribute('href', '/terms');
+
+        // Return to Tools Hub, open Image Merger and send merged image into the active room
+        fireEvent.click(screen.getByRole('button', { name: 'All Tools' }));
+        fireEvent.click(screen.getAllByRole('button', { name: /Image Merger/i })[0]);
+        const mergerInput = container.querySelector('input[type="file"]:not([data-testid])') as HTMLInputElement;
+        fireEvent.change(mergerInput, {
+          target: {
+            files: [
+              new File(['a'], 'dl_front.jpg', { type: 'image/jpeg' }),
+              new File(['b'], 'dl_back.jpg', { type: 'image/jpeg' })
+            ]
+          }
+        });
+
+        await waitFor(() => {
+          expect(screen.getByRole('button', { name: 'Use in Active Room' })).toBeEnabled();
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: 'Use in Active Room' }));
+
+        await waitFor(() => {
+          expect(mockPrepareAttachmentUpload).toHaveBeenCalledTimes(1);
+          expect(mockSendChannelMessage).toHaveBeenCalledWith(
+            '9347008871__asha_ally_rapido_bike',
+            expect.objectContaining({
+              senderRole: 'captain',
+              text: 'Front and back combined'
+            })
+          );
+          expect(screen.getByRole('tab', { name: 'Upload Room' })).toHaveAttribute(
+            'aria-selected',
+            'true'
+          );
+        });
+      });
+    });
+
+    it('renders ExecutivePortal segmented Rooms | Tools switcher with inline ToolsWorkspace and zero modal popup', () => {
+      render(<ExecutivePortal user={AGENT_USER} onSignOut={vi.fn()} />);
+
+      const roomsTab = screen.getByRole('tab', { name: 'Rooms' });
+      const toolsTab = screen.getByRole('tab', { name: 'Tools' });
+      expect(roomsTab).toHaveAttribute('aria-selected', 'true');
+
+      fireEvent.click(toolsTab);
+      expect(toolsTab).toHaveAttribute('aria-selected', 'true');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.getByRole('button', { name: 'All Tools' })).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: /Image Merger/i }).length).toBeGreaterThan(0);
+      expect(screen.getAllByRole('button', { name: /Quick Links & Scripts/i }).length).toBeGreaterThan(0);
+      expect(screen.queryByRole('heading', { name: 'Image Merger' })).toBeNull();
+      expect(screen.queryByText('RC Omni Tool')).toBeNull();
+
+      fireEvent.click(screen.getAllByRole('button', { name: /Image Merger/i })[0]);
+      expect(screen.getByRole('heading', { name: 'Image Merger' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'All Tools' }));
+
+      fireEvent.click(screen.getAllByRole('button', { name: /Quick Links & Scripts/i })[0]);
+      expect(screen.getByText('RC Omni v7 (Recommended)')).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Image Merger' })).toBeNull();
+    });
+  });
+
+  describe('M5 R2: Agent Zone Image Visibility & Multi-Room Switching', () => {
+    it('renders Captain 9347008871 WebP image in ExecutivePortal with loading=eager, pageSize=50, and min-h-0 flex containers', () => {
+      const now = Date.now();
+      const channelDoc = makeChannelDoc('9347008871__asha_ally_rapido_bike', {
+        captainPhone: '9347008871',
+        captainName: 'Captain 8871',
+        agentEmail: 'asha@ally.rapido.bike',
+        agentName: 'Asha Support',
+        status: 'active',
+        disposition: 'Camera / Hardware Error in App',
+        lastUpdatedAt: now,
+        createdAt: now - 60_000,
+        expiresAt: now + 600_000
+      });
+
+      mockOnSnapshot.mockImplementation((target: { args?: Array<{ name?: string }> }, onNext: (s: unknown) => void) => {
+        if (target?.args?.[0]?.name === 'doc_channels') {
+          onNext({
+            forEach: (cb: (d: unknown) => void) => cb(channelDoc),
+            exists: () => false
+          });
+        } else {
+          onNext({ exists: () => false, data: () => ({}), forEach: () => {} });
+        }
+        return vi.fn();
+      });
+
+      mockUseRoomMessages.mockReturnValue({
+        messages: [
+          {
+            id: 'eZfj3ti1SRn5DwWs5biT',
+            senderRole: 'captain',
+            senderLabel: 'Captain 8871',
+            text: '',
+            createdAt: now - 5_000,
+            attachment: {
+              name: 'IMG_20261213_071737_944.webp',
+              mimeType: 'image/webp',
+              url: 'data:image/webp;base64,UklGRkYAAABXRUJQVlA4',
+              originalBytes: 220000,
+              compressedBytes: 104000
+            }
+          }
+        ],
+        loading: false,
+        error: null,
+        hasEarlier: false,
+        loadingEarlier: false,
+        loadEarlier: vi.fn(),
+        refresh: vi.fn()
+      });
+
+      const { container } = render(<ExecutivePortal user={AGENT_USER} onSignOut={vi.fn()} />);
+
+      fireEvent.click(screen.getByText(/Captain 8871 • 9347008871/));
+
+      expect(mockUseRoomMessages).toHaveBeenCalledWith(
+        expect.objectContaining({ id: '9347008871__asha_ally_rapido_bike' }),
+        { pageSize: 50 }
+      );
+
+      const img = screen.getByAltText('IMG_20261213_071737_944.webp') as HTMLImageElement;
+      expect(img).toHaveAttribute('src', 'data:image/webp;base64,UklGRkYAAABXRUJQVlA4');
+      expect(img).toHaveAttribute('loading', 'eager');
+
+      const mainEl = container.querySelector('main');
+      expect(mainEl?.className).toContain('min-h-0');
+      expect(mainEl?.className).toContain('overflow-hidden');
+      const flexContainer = mainEl?.parentElement;
+      expect(flexContainer?.className).toContain('min-h-0');
+      expect(flexContainer?.className).toContain('overflow-hidden');
+    });
+
+    it('renders executive room selector in CaptainPortal when multiple active rooms exist for the same Captain', () => {
+      const now = Date.now();
+      const doc1 = makeChannelDoc('9347008871__asha_ally_rapido_bike', {
+        captainPhone: '9347008871',
+        captainName: 'Captain 8871',
+        agentEmail: 'asha@ally.rapido.bike',
+        agentName: 'Asha Support',
+        status: 'active',
+        disposition: 'Camera / Hardware Error in App',
+        activeSessionToken: 'tok_1',
+        lastUpdatedAt: now,
+        createdAt: now - 60_000,
+        expiresAt: now + 600_000
+      });
+      const doc2 = makeChannelDoc('9347008871__ravi_ally_rapido_bike', {
+        captainPhone: '9347008871',
+        captainName: 'Captain 8871',
+        agentEmail: 'ravi@ally.rapido.bike',
+        agentName: 'Ravi Support',
+        status: 'active',
+        disposition: 'Other',
+        activeSessionToken: 'tok_1',
+        lastUpdatedAt: now - 5_000,
+        createdAt: now - 70_000,
+        expiresAt: now + 500_000
+      });
+
+      mockOnSnapshot.mockImplementation((target: { args?: Array<{ name?: string }> }, onNext: (s: unknown) => void) => {
+        if (target?.args?.[0]?.name === 'doc_channels') {
+          onNext({
+            metadata: { fromCache: false },
+            empty: false,
+            forEach: (cb: (d: unknown) => void) => {
+              cb(doc1);
+              cb(doc2);
+            },
+            exists: () => false
+          });
+        } else {
+          onNext({ exists: () => false, data: () => ({}), forEach: () => {} });
+        }
+        return vi.fn();
+      });
+
+      const { container } = render(<CaptainPortal user={CAPTAIN_USER} onSignOut={vi.fn()} />);
+
+      const selector = screen.getByLabelText('Select executive room') as HTMLSelectElement;
+      expect(selector).toBeInTheDocument();
+      expect(selector.options).toHaveLength(2);
+
+      fireEvent.change(selector, { target: { value: '9347008871__ravi_ally_rapido_bike' } });
+      expect(container.querySelector('header')).toHaveTextContent('Chat with Ravi Support');
+    });
+  });
+
+  describe('M5 R3: Edge-Case Hardening Acceptance Tests', () => {
+    it('R3 #1: LoginGate signs in anonymously before querying doc_channels when no anonymous auth user exists', async () => {
+      mockIsCaptainPhoneBlocked.mockResolvedValueOnce({ blocked: false, phone: '9347008871' });
+      const future = Date.now() + 600_000;
+      const roomDoc = makeChannelDoc('9347008871__asha_ally_rapido_bike', {
+        captainPhone: '9347008871',
+        captainName: 'Captain 8871',
+        agentEmail: 'asha@ally.rapido.bike',
+        agentName: 'Asha Support',
+        status: 'active',
+        disposition: 'Other',
+        lastUpdatedAt: Date.now(),
+        createdAt: Date.now() - 10_000,
+        expiresAt: future
+      });
+      mockGetDocs.mockResolvedValueOnce({ empty: false, docs: [roomDoc] });
+      mockUpdateDoc.mockResolvedValueOnce(undefined);
+
+      const onAuthenticated = vi.fn();
+      render(<LoginGate lockedRole="captain" onAuthenticated={onAuthenticated} />);
+
+      fireEvent.change(screen.getByPlaceholderText('Enter 10-digit mobile number'), {
+        target: { value: '0091 9347008871' }
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Open Upload Room/i }));
+
+      await waitFor(() => {
+        expect(onAuthenticated).toHaveBeenCalledTimes(1);
+      });
+
+      expect(mockSignInAnonymously).toHaveBeenCalledTimes(1);
+      const signInOrder = mockSignInAnonymously.mock.invocationCallOrder[0];
+      const getDocsOrder = mockGetDocs.mock.invocationCallOrder[0];
+      expect(signInOrder).toBeLessThan(getDocsOrder);
+
+      // Already anonymous -> does not call signInAnonymously again
+      mockAuthState.currentUser = { uid: 'anon_1', isAnonymous: true };
+      mockIsCaptainPhoneBlocked.mockResolvedValueOnce({ blocked: false, phone: '9347008871' });
+      mockGetDocs.mockResolvedValueOnce({ empty: false, docs: [roomDoc] });
+      mockUpdateDoc.mockResolvedValueOnce(undefined);
+
+      fireEvent.click(screen.getByRole('button', { name: /Open Upload Room/i }));
+      await waitFor(() => {
+        expect(onAuthenticated).toHaveBeenCalledTimes(2);
+      });
+      expect(mockSignInAnonymously).toHaveBeenCalledTimes(1);
+    });
+
+    it('R3 #2 & #8: CaptainPortal aborts mid-upload if room expires while prepareAttachmentUpload is in flight and guards concurrent uploads', async () => {
+      let nowMs = 1_797_200_000_000;
+      vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+
+      const channelDoc = makeChannelDoc('9347008871__asha_ally_rapido_bike', {
+        captainPhone: '9347008871',
+        captainName: 'Captain 8871',
+        agentEmail: 'asha@ally.rapido.bike',
+        agentName: 'Asha Support',
+        status: 'active',
+        disposition: 'Other',
+        activeSessionToken: 'tok_1',
+        lastUpdatedAt: nowMs,
+        createdAt: nowMs - 10_000,
+        expiresAt: nowMs + 10_000
+      });
+
+      mockOnSnapshot.mockImplementation((target: { args?: Array<{ name?: string }> }, onNext: (s: unknown) => void) => {
+        if (target?.args?.[0]?.name === 'doc_channels') {
+          onNext({
+            metadata: { fromCache: false },
+            empty: false,
+            forEach: (cb: (d: unknown) => void) => cb(channelDoc),
+            exists: () => false
+          });
+        } else {
+          onNext({ exists: () => false, data: () => ({}), forEach: () => {} });
+        }
+        return vi.fn();
+      });
+
+      let resolveUpload!: (att: {
+        name: string;
+        mimeType: string;
+        url: string;
+        originalBytes: number;
+        compressedBytes: number;
+      }) => void;
+      mockPrepareAttachmentUpload.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveUpload = resolve;
+          })
+      );
+
+      render(<CaptainPortal user={CAPTAIN_USER} onSignOut={vi.fn()} />);
+
+      const cameraInput = screen.getByTestId('captain-camera-input') as HTMLInputElement;
+      const firstFile = new File(['file1'], 'dl1.jpg', { type: 'image/jpeg' });
+      const secondFile = new File(['file2'], 'dl2.jpg', { type: 'image/jpeg' });
+
+      fireEvent.change(cameraInput, { target: { files: [firstFile] } });
+      expect(mockPrepareAttachmentUpload).toHaveBeenCalledTimes(1);
+
+      // R3 #8: Overlapping file select or text send while upload is in flight is blocked
+      fireEvent.change(cameraInput, { target: { files: [secondFile] } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      expect(mockPrepareAttachmentUpload).toHaveBeenCalledTimes(1);
+      expect(mockSendChannelMessage).not.toHaveBeenCalled();
+
+      // R3 #2: Session expires while prepareAttachmentUpload is resolving
+      nowMs += 20_000;
+      resolveUpload({
+        name: 'dl1.webp',
+        mimeType: 'image/webp',
+        url: 'data:image/webp;base64,AAAA',
+        originalBytes: 10000,
+        compressedBytes: 5000
+      });
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(
+        'Your upload session expired or closed while preparing this document. Please ask support to reopen your room.'
+      );
+      expect(mockSendChannelMessage).not.toHaveBeenCalled();
+    });
+
+    it('R3 #3: CaptainUploadControls restricts file accept attributes and handles native @capacitor/camera permission denial and DataUrl capture', async () => {
+      const onSelectFile = vi.fn();
+      const onPermissionError = vi.fn();
+
+      render(
+        <CaptainUploadControls
+          disabled={false}
+          isUploading={false}
+          draftText=""
+          onDraftChange={vi.fn()}
+          onSendText={vi.fn()}
+          onSelectFile={onSelectFile}
+          onPermissionError={onPermissionError}
+        />
+      );
+
+      expect(screen.getByTestId('captain-camera-input')).toHaveAttribute(
+        'accept',
+        'image/jpeg,image/png,image/webp'
+      );
+      expect(screen.getByTestId('captain-gallery-input')).toHaveAttribute(
+        'accept',
+        'image/jpeg,image/png,image/webp,application/pdf'
+      );
+
+      // Native permission denied -> explicit guidance, no getPhoto call
+      mockIsNativePlatform.mockReturnValue(true);
+      mockCameraCheckPermissions.mockResolvedValueOnce({ camera: 'prompt', photos: 'prompt' });
+      mockCameraRequestPermissions.mockResolvedValueOnce({ camera: 'denied', photos: 'prompt' });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Attach document' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Camera' }));
+
+      await waitFor(() => {
+        expect(onPermissionError).toHaveBeenCalledWith(
+          'Camera permission is denied. Please allow Camera access in your device settings to take a document photo.'
+        );
+      });
+      expect(mockCameraGetPhoto).not.toHaveBeenCalled();
+      expect(onSelectFile).not.toHaveBeenCalled();
+
+      // Native permission granted -> decodes DataUrl to File and calls onSelectFile
+      mockCameraCheckPermissions.mockResolvedValueOnce({ camera: 'granted', photos: 'granted' });
+      mockCameraGetPhoto.mockResolvedValueOnce({
+        dataUrl: 'data:image/jpeg;base64,/9j/4AAQ',
+        format: 'jpeg'
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Attach document' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Camera' }));
+
+      await waitFor(() => {
+        expect(onSelectFile).toHaveBeenCalledTimes(1);
+      });
+      expect(mockCameraGetPhoto).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resultType: 'dataUrl',
+          source: 'CAMERA'
+        })
+      );
+      const capturedFile = onSelectFile.mock.calls[0][0] as File;
+      expect(capturedFile.type).toBe('image/jpeg');
+      expect(capturedFile.size).toBeGreaterThan(0);
+    });
+
+    it.each([
+      {
+        reason: 'displaced' as const,
+        expectedTitle: 'Signed out on this device',
+        expectedSnippet: 'another device'
+      },
+      {
+        reason: 'expired' as const,
+        expectedTitle: 'Upload session ended',
+        expectedSnippet: 'support@silenvault.com'
+      },
+      {
+        reason: 'blocked' as const,
+        expectedTitle: 'Access restricted',
+        expectedSnippet: 'support@silenvault.com'
+      }
+    ])(
+      'R3 #6: LoginGate renders clear banner for signOutReason="$reason"',
+      ({ reason, expectedTitle, expectedSnippet }) => {
+        render(
+          <LoginGate
+            lockedRole="captain"
+            signOutReason={reason}
+            onClearSignOutReason={vi.fn()}
+            onAuthenticated={vi.fn()}
+          />
+        );
+
+        const banner = screen.getByRole('alert');
+        expect(banner).toHaveTextContent(expectedTitle);
+        expect(banner).toHaveTextContent(expectedSnippet);
+      }
+    );
+
+    it('R3 #6: LoginGate renders no sign-out banner for manual or null signOutReason', () => {
+      const { rerender } = render(
+        <LoginGate lockedRole="captain" signOutReason="manual" onAuthenticated={vi.fn()} />
+      );
+      expect(screen.queryByRole('alert')).toBeNull();
+
+      rerender(<LoginGate lockedRole="captain" signOutReason={null} onAuthenticated={vi.fn()} />);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('R3 #10: ExecutivePortal hides Reopen 30m on frozen rooms and never calls updateDoc or setDoc', () => {
+      const now = Date.now();
+      const frozenDoc = makeChannelDoc('9347008871__asha_ally_rapido_bike', {
+        captainPhone: '9347008871',
+        captainName: 'Captain 8871',
+        agentEmail: 'asha@ally.rapido.bike',
+        agentName: 'Asha Support',
+        status: 'frozen',
+        disposition: 'Other',
+        lastUpdatedAt: now - 10_000,
+        createdAt: now - 60_000,
+        expiresAt: now - 1_000
+      });
+
+      mockOnSnapshot.mockImplementation((target: { args?: Array<{ name?: string }> }, onNext: (s: unknown) => void) => {
+        if (target?.args?.[0]?.name === 'doc_channels') {
+          onNext({
+            forEach: (cb: (d: unknown) => void) => cb(frozenDoc),
+            exists: () => false
+          });
+        } else {
+          onNext({ exists: () => false, data: () => ({}), forEach: () => {} });
+        }
+        return vi.fn();
+      });
+
+      render(<ExecutivePortal user={AGENT_USER} onSignOut={vi.fn()} />);
+
+      fireEvent.click(screen.getByText(/Captain 8871 • 9347008871/));
+
+      expect(
+        screen.getByText('This room is frozen by Admin and cannot be modified or reopened.')
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reopen 30m' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Close Session' })).toBeNull();
+      expect(mockUpdateDoc).not.toHaveBeenCalled();
+      expect(mockSetDoc).not.toHaveBeenCalled();
     });
   });
 });

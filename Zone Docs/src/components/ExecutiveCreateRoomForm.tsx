@@ -10,6 +10,7 @@ interface ExecutiveCreateRoomFormProps {
   onCreated: (channelId: string) => void;
   onError: (message: string | null) => void;
   hasSelectedRoom?: boolean;
+  forceExpanded?: boolean;
 }
 
 const SESSION_DURATION_MS = 30 * 60 * 1000;
@@ -36,9 +37,11 @@ export const ExecutiveCreateRoomForm: React.FC<ExecutiveCreateRoomFormProps> = (
   user,
   onCreated,
   onError,
-  hasSelectedRoom = false
+  hasSelectedRoom = false,
+  forceExpanded = false
 }) => {
   const [isExpanded, setIsExpanded] = useState(!hasSelectedRoom);
+  const expanded = Boolean(forceExpanded) || isExpanded;
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
   const [disposition, setDisposition] = useState<string>(DISPOSITION_OPTIONS[0]);
@@ -112,9 +115,9 @@ export const ExecutiveCreateRoomForm: React.FC<ExecutiveCreateRoomFormProps> = (
     }
   };
 
-  if (!isExpanded) {
+  if (!expanded) {
     return (
-      <div className="p-3 border-b border-slate-200 bg-slate-50 select-none">
+      <div data-tour="tour-create-room" className="p-3 border-b border-slate-200 bg-slate-50 select-none">
         <button
           type="button"
           onClick={() => setIsExpanded(true)}
@@ -127,7 +130,7 @@ export const ExecutiveCreateRoomForm: React.FC<ExecutiveCreateRoomFormProps> = (
   }
 
   return (
-    <div className="p-3 border-b border-slate-200 bg-slate-50 select-none">
+    <div data-tour="tour-create-room" className="p-3 border-b border-slate-200 bg-slate-50 select-none">
       <form
         onSubmit={handleSubmit}
         className="bg-white border border-amber-200 rounded-2xl p-3.5 shadow-sm space-y-2.5"

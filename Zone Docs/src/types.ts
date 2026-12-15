@@ -1,5 +1,7 @@
 export type UserRole = 'captain' | 'agent' | 'admin';
 
+export type CaptainSignOutReason = 'manual' | 'displaced' | 'expired' | 'blocked';
+
 export interface DocsSessionUser {
   uid: string;
   role: UserRole;
@@ -43,6 +45,7 @@ export interface DocChannel {
   disposition: string;
   dispositionNote?: string;
   activeSessionToken?: string;
+  captainLanguage?: string;
   flaggedReason?: string;
   lastMessage?: string;
   lastUpdatedAt: number;
