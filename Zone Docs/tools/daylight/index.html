@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Daylight photo — in development</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: "Segoe UI", sans-serif;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: #f8fafc;
+        color: #0f172a;
+      }
+      main {
+        max-width: 980px;
+        margin: 0 auto;
+        padding: 16px;
+        display: grid;
+        gap: 12px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 1.25rem;
+      }
+      p {
+        margin: 0;
+        color: #475569;
+        font-size: 0.9rem;
+        line-height: 1.45;
+      }
+      .panel {
+        background: #fff;
+        border: 1px solid #e2e8f0;
+        border-radius: 16px;
+        padding: 14px;
+        display: grid;
+        gap: 12px;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+      button, label.file {
+        border: 0;
+        border-radius: 12px;
+        padding: 10px 14px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      button.primary, label.file {
+        background: #f9c80e;
+        color: #0f172a;
+      }
+      button.dark {
+        background: #0f172a;
+        color: #f9c80e;
+      }
+      button.quiet {
+        background: #e2e8f0;
+        color: #0f172a;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      label.slider {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 0.85rem;
+        font-weight: 700;
+      }
+      canvas {
+        width: 100%;
+        height: auto;
+        border-radius: 12px;
+        background: #0f172a;
+        touch-action: none;
+        cursor: crosshair;
+      }
+      .note {
+        font-size: 0.8rem;
+        color: #64748b;
+      }
+      .warn {
+        background: #fff7ed;
+        border: 1px solid #fdba74;
+        color: #9a3412;
+        border-radius: 12px;
+        padding: 10px 12px;
+        font-size: 0.9rem;
+        font-weight: 700;
+        line-height: 1.45;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="panel">
+        <h1>Daylight photo — in development</h1>
+        <p class="warn">
+          This tool is still in development. It might not work properly at all.
+        </p>
+        <p>
+          Runs on this computer, in this page. The photo is not uploaded.
+          Dark areas are lifted, and a day sky is painted around the person near the middle.
+          Paint over someone standing behind them, then clear that spot.
+          A very dark street is brightened. It is not rebuilt from scratch.
+        </p>
+        <div class="row">
+          <label class="file">
+            Choose photo
+            <input id="file" type="file" accept="image/jpeg,image/png" hidden />
+          </label>
+          <button id="apply" class="primary" type="button" disabled>Make daylight</button>
+          <button id="clear" class="dark" type="button" disabled>Clear marked area</button>
+          <button id="download" class="quiet" type="button" disabled>Download photo</button>
+          <button id="reset" class="quiet" type="button" disabled>Reset</button>
+        </div>
+        <div class="row">
+          <label class="slider">
+            Strength
+            <input id="strength" type="range" min="0" max="100" value="85" />
+          </label>
+          <label class="slider">
+            <input id="sky" type="checkbox" checked />
+            Day sky
+          </label>
+          <label class="slider">
+            Brush
+            <input id="brush" type="range" min="8" max="80" value="28" />
+          </label>
+        </div>
+        <p id="status" class="note">Choose a night photo to start.</p>
+      </section>
+      <section class="panel">
+        <canvas id="view" width="640" height="360"></canvas>
+        <p class="note">Drag on the photo to mark a person in the background. The mark is red until you clear it.</p>
+      </section>
+    </main>
+    <script type="module">
+      import { applyDaylight, inpaint } from '/src/utils/daylightEngine.ts';
+
+      const fileInput = document.querySelector('#file');
+      const applyButton = document.querySelector('#apply');
+      const clearButton = document.querySelector('#clear');
+      const downloadButton = document.querySelector('#download');
+      const resetButton = document.querySelector('#reset');
+      const strengthInput = document.querySelector('#strength');
+      const skyInput = document.querySelector('#sky');
+      const brushInput = document.querySelector('#brush');
+      const status = document.querySelector('#status');
+      const view = document.querySelector('#view');
+      const ctx = view.getContext('2d', { willReadFrequently: true });
+
+      const MAX_EDGE = 1280;
+      let source = null;
+      let cleaned = null;
+      let mask = null;
+      let painting = false;
+
+      function setBusy(busy, message) {
+        applyButton.disabled = busy || !source;
+        clearButton.disabled = busy || !source;
+        downloadButton.disabled = busy || !source;
+        resetButton.disabled = busy || !source;
+        status.textContent = message;
+      }
+
+      function loadFile(file) {
+        return new Promise((resolve, reject) => {
+          const url = URL.createObjectURL(file);
+          const image = new Image();
+          image.onload = () => {
+            const scale = Math.min(1, MAX_EDGE / Math.max(image.width, image.height));
+            const width = Math.max(1, Math.round(image.width * scale));
+            const height = Math.max(1, Math.round(image.height * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const local = canvas.getContext('2d', { willReadFrequently: true });
+            local.drawImage(image, 0, 0, width, height);
+            const data = local.getImageData(0, 0, width, height);
+            URL.revokeObjectURL(url);
+            resolve(data);
+          };
+          image.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error('Could not read that photo.'));
+          };
+          image.src = url;
+        });
+      }
+
+      function baseImage() {
+        return cleaned ?? source;
+      }
+
+      function paintView() {
+        if (!source) return;
+        const base = baseImage();
+        const strength = Number(strengthInput.value) / 100;
+        const result = applyDaylight(base.data, base.width, base.height, strength, skyInput.checked);
+        const frame = new ImageData(result, base.width, base.height);
+        view.width = base.width;
+        view.height = base.height;
+        ctx.putImageData(frame, 0, 0);
+        const overlay = ctx.getImageData(0, 0, base.width, base.height);
+        const pixels = overlay.data;
+        let marked = 0;
+        for (let pixel = 0; pixel < mask.length; pixel += 1) {
+          if (!mask[pixel]) continue;
+          marked += 1;
+          const offset = pixel * 4;
+          pixels[offset] = Math.round(pixels[offset] * 0.55 + 220 * 0.45);
+          pixels[offset + 1] = Math.round(pixels[offset + 1] * 0.55);
+          pixels[offset + 2] = Math.round(pixels[offset + 2] * 0.55);
+        }
+        if (marked > 0) ctx.putImageData(overlay, 0, 0);
+      }
+
+      function markAt(event) {
+        if (!source || !painting) return;
+        const rect = view.getBoundingClientRect();
+        const x = Math.round((event.clientX - rect.left) * (view.width / rect.width));
+        const y = Math.round((event.clientY - rect.top) * (view.height / rect.height));
+        const radius = Number(brushInput.value);
+        const base = baseImage();
+        for (let dy = -radius; dy <= radius; dy += 1) {
+          for (let dx = -radius; dx <= radius; dx += 1) {
+            if (dx * dx + dy * dy > radius * radius) continue;
+            const px = x + dx;
+            const py = y + dy;
+            if (px < 0 || py < 0 || px >= base.width || py >= base.height) continue;
+            mask[py * base.width + px] = 1;
+          }
+        }
+        paintView();
+      }
+
+      fileInput.addEventListener('change', async () => {
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) return;
+        setBusy(true, 'Reading the photo on this device...');
+        try {
+          source = await loadFile(file);
+          cleaned = null;
+          mask = new Uint8Array(source.width * source.height);
+          paintView();
+          setBusy(false, 'Drag to mark a background person, or press Make daylight.');
+        } catch (error) {
+          source = null;
+          setBusy(false, error.message);
+        }
+      });
+
+      applyButton.addEventListener('click', () => {
+        paintView();
+        status.textContent = 'Daylight is applied on this device. Download the photo if it looks right.';
+      });
+
+      strengthInput.addEventListener('input', () => {
+        if (source) paintView();
+      });
+      skyInput.addEventListener('change', () => {
+        if (source) paintView();
+      });
+
+      clearButton.addEventListener('click', () => {
+        if (!source) return;
+        const base = baseImage();
+        setBusy(true, 'Clearing the marked area on this device...');
+        window.setTimeout(() => {
+          const filled = inpaint(base.data, base.width, base.height, mask);
+          cleaned = new ImageData(filled, base.width, base.height);
+          mask = new Uint8Array(base.width * base.height);
+          paintView();
+          setBusy(false, 'Marked area cleared. You can mark another spot or download.');
+        }, 30);
+      });
+
+      downloadButton.addEventListener('click', () => {
+        if (!source) return;
+        const link = document.createElement('a');
+        link.href = view.toDataURL('image/jpeg', 0.92);
+        link.download = 'daylight-photo.jpg';
+        link.click();
+      });
+
+      resetButton.addEventListener('click', () => {
+        cleaned = null;
+        if (source) {
+          mask = new Uint8Array(source.width * source.height);
+          paintView();
+          status.textContent = 'Back to the original photo.';
+        }
+      });
+
+      view.addEventListener('pointerdown', (event) => {
+        painting = true;
+        view.setPointerCapture(event.pointerId);
+        markAt(event);
+      });
+      view.addEventListener('pointermove', markAt);
+      view.addEventListener('pointerup', () => {
+        painting = false;
+      });
+      view.addEventListener('pointerleave', () => {
+        painting = false;
+      });
+    </script>
+  </body>
+</html>

@@ -4,7 +4,7 @@ import { ImageMergerWorkspace } from './ImageMergerWorkspace';
 import omniRcV7Bookmarklet from '../../tools/omni_rc_v7_bookmarklet.txt?raw';
 import omniRcV4Bookmarklet from '../../tools/omni_rc_v4_bookmarklet.txt?raw';
 
-export type ToolsTabId = 'merger' | 'guide' | 'support' | 'scripts';
+export type ToolsTabId = 'merger' | 'daylight' | 'guide' | 'support' | 'scripts';
 
 export interface ToolsWorkspaceProps {
   role: 'captain' | 'agent';
@@ -30,12 +30,14 @@ interface DocumentTip {
 
 const CAPTAIN_TABS: readonly TabOption[] = [
   { id: 'merger', label: 'Image Merger', description: 'Combine Front + Back document photos into one clear file.' },
+  { id: 'daylight', label: 'Daylight (in development)', description: 'Still in development. It might not work properly at all.' },
   { id: 'guide', label: 'Photo Guide', description: 'Tips for capturing sharp, glare-free DL, RC, PAN & Aadhaar photos.' },
   { id: 'support', label: 'Support & Info', description: 'Contact support@silenvault.com for upload room assistance.' }
 ];
 
 const AGENT_TABS: readonly TabOption[] = [
   { id: 'merger', label: 'Image Merger', description: 'Combine Front + Back document photos into one clear file.' },
+  { id: 'daylight', label: 'Daylight (in development)', description: 'Still in development. It might not work properly at all.' },
   { id: 'scripts', label: 'Quick Links & Scripts', description: 'Helpful call scripts and quick references for executives.' }
 ];
 
@@ -223,6 +225,14 @@ export const ToolsWorkspace: React.FC<ToolsWorkspaceProps> = ({
           />
         )}
 
+        {activeTool === 'daylight' && (
+          <iframe
+            title="Daylight photo — in development"
+            src="/tools/daylight/index.html"
+            className="w-full min-h-[760px] h-[calc(100vh-8.5rem)] border-0 bg-slate-50"
+          />
+        )}
+
         {activeTool === 'guide' && role === 'captain' && (
           <div className="w-full max-w-4xl mx-auto p-4 sm:p-6 space-y-5">
             {/* Golden Rules Banner */}
@@ -388,7 +398,7 @@ export const ToolsWorkspace: React.FC<ToolsWorkspaceProps> = ({
                   id: 'rc-v7',
                   shortName: 'RC Omni v7',
                   title: 'RC Omni v7 (Recommended)',
-                  desc: 'Preserves insurance expiry dates, blocks insurance promo ads, and keeps panel open on Reset.',
+                  desc: 'Extracts Owner, Registration, Validities & Permits across PB Wheels, CARS24, CarInfo, Spinny, Vehicleinfo, MyMotor & Vahan.',
                   code: omniRcV7Bookmarklet.trim(),
                   badge: 'Latest'
                 },
@@ -455,12 +465,16 @@ export const ToolsWorkspace: React.FC<ToolsWorkspaceProps> = ({
                     ]
                   },
                   {
-                    category: 'RC Lookups',
+                    category: 'RC Lookups (Ranked)',
                     sites: [
-                      { name: 'PB Wheels', url: 'https://carinfo.pbwheels.com/vahan', tag: 'RC' },
-                      { name: 'CarInfo RC Search', url: 'https://www.carinfo.app/garage/rc-search/', tag: 'RC' },
-                      { name: 'Spinny RC', url: 'https://www.spinny.com/rc-details/', tag: 'RC' },
-                      { name: 'Vehicleinfo', url: 'https://www.vehicleinfo.in/', tag: 'RC' }
+                      { name: '1. CarInfo', url: 'https://www.carinfo.app/', tag: 'Mobile OTP' },
+                      { name: '2. Spinny', url: 'https://www.spinny.com/rto-details/', tag: 'Mobile OTP' },
+                      { name: '3. Vehicleinfo', url: 'https://vehicleinfo.app/', tag: 'Mobile OTP' },
+                      { name: '4. MyMotor', url: 'https://www.mymotor.in/', tag: 'Gmail + Mobile OTP' },
+                      { name: '5. PB Wheels', url: 'https://www.pbwheels.com/', tag: 'Mobile OTP' },
+                      { name: '6. VahanGo', url: 'https://vahango.app/rc-details-check', tag: 'Mobile OTP' },
+                      { name: '7. TS / Pre-2012 AP RC Search', url: 'https://tgtransport.net/TGCFSTONLINE/Reports/VehicleRegistrationSearch.aspx', tag: 'RC + Chassis (Unlimited)' },
+                      { name: '8. CARS24 RTO', url: 'https://www.cars24.com/rto-vehicle-registration-details/', tag: 'Mobile OTP (Frequent Re-login)' }
                     ]
                   }
                 ].map((group) => (

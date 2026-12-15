@@ -46,3 +46,9 @@
 - **Purpose**: Replace the default Capacitor Android launcher icon in `Zone Docs/android/app/src/main/res/mipmap-*` with the custom `AllyDocs` shield icon (`allydocs_icon_1024.png`) before the next `.aab` release.
 
 
+
+
+## RC Tool Future Features
+- **RC Table Yellow Highlighter**: Highlight key/important RC fields (exact field list to be finalized) with a yellow highlighter in `#compact-summary`.
+- **Permit Image Filename Tag**: Append a `PERMIT` word tag after the current filename structure when saving from Vahan Permit (e.g., `RC_<NUMBER>_PERMIT.png`) so Permit images and normal RC images are distinguishable by filename.
+- **Admin-Managed Tools & Ranked Links**: Store ranked RC/Permit links and bookmarklet scripts in Firestore (`doc_tools_config`) so Admin can reorder, add, or update them without a code deploy.

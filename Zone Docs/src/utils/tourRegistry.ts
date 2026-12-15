@@ -66,7 +66,7 @@ export const AGENT_TOUR_REGISTRY: TourStepConfig[] = [
     isNew: true,
     title: 'Tools Hub',
     description:
-      'Switch to Tools without losing active room drafts and choose Image Merger or Quick Links & Scripts.'
+      'Switch to Tools without losing active room drafts and choose Image Merger or Quick Links & Scripts. Daylight is still in development and might not work properly at all.'
   },
   {
     id: 'agent-tools-merger',

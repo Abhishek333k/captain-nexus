@@ -1,0 +1,353 @@
+// public/popbrain.js
+(function () {
+  "use strict";
+
+  const SERVER_URL = "https://server.popbrain.ai/api/v3";
+
+  // Click ID settings. Same storage keys and format as loader.js, so a click
+  // ID captured by either loader is seen by the other.
+  const CLICK_ID_STORAGE_KEY = "_popbrain_click_id";
+  // A click ID the API has marked or reported as not valid is remembered
+  // here so it is never sent again, even if it is still in the page URL.
+  const MARKED_CLICK_ID_STORAGE_KEY = "_popbrain_click_id_marked";
+  // Matches the longest conversion window (90 days).
+  const CLICK_ID_TTL_DAYS = 90;
+  // "info" values of a { success: false } response that mean the click ID
+  // itself is not valid. A validation error naming clickId counts too.
+  // Any other failure ("Pixel conversion not found", "Pixel site not found",
+  // ...) keeps the click ID - that can be a conversion or advertiser setup
+  // issue, not a bad click.
+  const INVALID_CLICK_ID_INFO = ["Click not found", "Pixel conversion window expired"];
+
+  const RTB_HOUSE_TAG_ID_PATTERN = /^[A-Za-z0-9]{1,64}$/;
+
+  const memoryStore = {};
+
+  // ─── Utilities ────────────────────────────────────────────────────────────
+
+  function getAdvertiserId() {
+    try {
+      // Priority 1: global config (recommended)
+      if (window.POPBRAIN_CONFIG?.advertiserId) {
+        return window.POPBRAIN_CONFIG.advertiserId;
+      }
+
+      // Priority 2: script query param
+      const scripts = document.getElementsByTagName("script");
+      for (const script of scripts) {
+        if (script.src && script.src.includes("popbrain")) {
+          const url = new URL(script.src);
+          const id = url.searchParams.get("id");
+          if (id) return id;
+        }
+      }
+
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function post(endpoint, payload) {
+    try {
+      const res = await fetch(`${SERVER_URL}${endpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      const text = await res.text();
+
+      try {
+        const json = JSON.parse(text);
+        return { ok: res.ok, ...json };
+      } catch {
+        return { ok: res.ok };
+      }
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  // ─── Click ID ─────────────────────────────────────────────────────────────
+
+  // Matches any query param whose name normalizes to "clickid":
+  // clickId, clickid, click_id, CLICK_ID, click-id, etc.
+  function extractClickIdFromUrl(url) {
+    try {
+      const parsed = new URL(url, location.href);
+
+      for (const [key, value] of parsed.searchParams) {
+        if (key.toLowerCase().replace(/[_-]/g, "") === "clickid" && value.trim()) {
+          return value.trim();
+        }
+      }
+
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Storage: memory -> localStorage -> first-party cookie
+
+  function storageWrite(key, value) {
+    memoryStore[key] = value;
+
+    const maxAgeSeconds = CLICK_ID_TTL_DAYS * 24 * 60 * 60;
+
+    try {
+      localStorage.setItem(
+        key,
+        JSON.stringify({ value, expiresAt: Date.now() + maxAgeSeconds * 1000 }),
+      );
+    } catch {
+      // localStorage unavailable - the cookie below still works
+    }
+
+    try {
+      const secure = location.protocol === "https:" ? "; Secure" : "";
+
+      document.cookie =
+        `${key}=${encodeURIComponent(value)}; max-age=${maxAgeSeconds}` +
+        `; path=/; SameSite=Lax${secure}`;
+    } catch {
+      // cookies unavailable
+    }
+  }
+
+  function storageRead(key) {
+    if (memoryStore[key]) return memoryStore[key];
+
+    try {
+      const raw = localStorage.getItem(key);
+
+      if (raw) {
+        const stored = JSON.parse(raw);
+
+        if (stored?.value && stored.expiresAt > Date.now()) {
+          memoryStore[key] = stored.value;
+          return stored.value;
+        }
+
+        localStorage.removeItem(key);
+      }
+    } catch {
+      // localStorage unavailable - fall through to the cookie
+    }
+
+    try {
+      const match = document.cookie.match(new RegExp(`(?:^|; )${key}=([^;]*)`));
+
+      if (match?.[1]) {
+        memoryStore[key] = decodeURIComponent(match[1]);
+        return memoryStore[key];
+      }
+    } catch {
+      // cookies unavailable
+    }
+
+    return null;
+  }
+
+  function storageRemove(key) {
+    delete memoryStore[key];
+
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // localStorage unavailable
+    }
+
+    try {
+      const secure = location.protocol === "https:" ? "; Secure" : "";
+
+      document.cookie = `${key}=; max-age=0; path=/; SameSite=Lax${secure}`;
+    } catch {
+      // cookies unavailable
+    }
+  }
+
+  // Returns the click ID in the given URL if there is one (and stores it, so
+  // the newest click wins); otherwise returns the stored click ID. One that
+  // was already marked or reported as not valid is ignored, so a URL that
+  // still carries it never re-sends it.
+  function captureClickId(url) {
+    const fromUrl = extractClickIdFromUrl(url);
+
+    if (fromUrl && fromUrl !== storageRead(MARKED_CLICK_ID_STORAGE_KEY)) {
+      // A new click ID replaces the old one. Clear the old one from memory,
+      // localStorage and the cookie first, so it cannot outlive a failed
+      // write of the new one.
+      if (fromUrl !== storageRead(CLICK_ID_STORAGE_KEY)) {
+        storageRemove(CLICK_ID_STORAGE_KEY);
+      }
+
+      storageWrite(CLICK_ID_STORAGE_KEY, fromUrl);
+      return fromUrl;
+    }
+
+    return storageRead(CLICK_ID_STORAGE_KEY);
+  }
+
+  // API response for tracking add:
+  // { success: true, converted: true } -> the click is converted, stop sending it
+  // { success: true, converted: false } -> hit recorded but the click is not
+  //                                        converted yet, keep sending it
+  // { success: false, info: "..." }     -> if info says the click ID is not valid,
+  //                                        stop sending it
+  function handleTrackingResponse(clickId, res) {
+    if (!clickId || !res) return;
+
+    const isInvalid =
+      res.success === false &&
+      typeof res.info === "string" &&
+      (INVALID_CLICK_ID_INFO.includes(res.info) || res.info.includes('"clickId"'));
+
+    if (!(res.success === true && res.converted === true) && !isInvalid) return;
+
+    storageWrite(MARKED_CLICK_ID_STORAGE_KEY, clickId);
+
+    // Only clear the stored click ID if it is still the one we sent. A newer
+    // one may have been captured while the request was in flight.
+    if (storageRead(CLICK_ID_STORAGE_KEY) === clickId) {
+      storageRemove(CLICK_ID_STORAGE_KEY);
+    }
+  }
+
+  // ─── Core ─────────────────────────────────────────────────────────────────
+
+  const advertiserId = getAdvertiserId();
+
+  if (!advertiserId) {
+    console.warn("[Popbrain] Missing advertiser ID");
+    return;
+  }
+
+  // Capture the click ID right away, before the site ping, in case the site
+  // strips query params from the URL while the ping is in flight.
+  captureClickId(location.href);
+
+  function track(event) {
+    if (!event || typeof event !== "object") return;
+    event.advertiserId = advertiserId;
+
+    if (event.name) {
+      event.eventName = event.name;
+      delete event.name;
+    }
+
+    const clickId = captureClickId(event.url || location.href);
+    event.clickId = clickId;
+
+    post("/pixel/conversion/tracking/add/external", event).then((res) => {
+      handleTrackingResponse(clickId, res);
+    });
+  }
+
+  // ─── SPA Navigation ───────────────────────────────────────────────────────
+
+  function watchNavigation() {
+    let lastUrl = location.href;
+
+    function onNavigate() {
+      if (location.href !== lastUrl) {
+        lastUrl = location.href;
+        track({
+          eventName: "page_view",
+          url: lastUrl,
+        });
+      }
+    }
+
+    const { pushState, replaceState } = history;
+
+    history.pushState = function (...args) {
+      pushState.apply(this, args);
+      onNavigate();
+    };
+
+    history.replaceState = function (...args) {
+      replaceState.apply(this, args);
+      onNavigate();
+    };
+
+    window.addEventListener("popstate", onNavigate);
+  }
+
+  // ─── Init ─────────────────────────────────────────────────────────────────
+
+  function init() {
+    const queue = window._popbrainevent || [];
+    const hasPageView = queue.some((e) => e.eventName === "page_view");
+
+    queue.forEach(track);
+
+    const originalPush = Array.prototype.push;
+
+    queue.push = function (event) {
+      console.log("EVENT", event);
+
+      track(event);
+      return originalPush.call(this, event);
+    };
+
+    window._popbrainevent = queue;
+
+    if (!hasPageView) {
+      track({
+        eventName: "page_view",
+        url: location.href,
+      });
+    }
+
+    watchNavigation();
+  }
+
+  // ─── RTB House tags ───────────────────────────────────────────────────────
+
+  // Same as in loader.js: the RTB House snippet, once per tag ID from the
+  // ping's "rtbHouseTagIds". Only the ID changes between accounts.
+  function loadRtbHouseTags(tagIds) {
+    if (!Array.isArray(tagIds)) return;
+
+    tagIds.forEach((tagId) => {
+      try {
+        if (typeof tagId !== "string" || !RTB_HOUSE_TAG_ID_PATTERN.test(tagId)) return;
+        // Already loaded, by this loader or by loader.js
+        if (document.querySelector(`script[data-popbrain-rtbhouse="${tagId}"]`)) return;
+
+        window.rtbhEvents = window.rtbhEvents || [];
+        window.rtbhEvents.push({ eventType: "init", value: tagId, dc: "sin" });
+
+        const script = document.createElement("script");
+        script.async = true;
+        script.src = `https://tags.creativecdn.com/${tagId}.js`;
+        script.dataset.popbrainRtbhouse = tagId;
+
+        const firstScript = document.getElementsByTagName("script")[0];
+
+        if (firstScript?.parentNode) {
+          firstScript.parentNode.insertBefore(script, firstScript);
+        } else {
+          document.head.appendChild(script);
+        }
+      } catch (error) {
+        console.warn(`[Popbrain] Error loading RTB House tag ${tagId}`, error);
+      }
+    });
+  }
+
+  // ─── Start ────────────────────────────────────────────────────────────────
+
+  (async function start() {
+    const res = await post("/pixel/site/ping/external", { advertiserId });
+
+    if (res?.success || res?.ok) {
+      loadRtbHouseTags(res.rtbHouseTagIds);
+      init();
+    } else {
+      console.warn("[Popbrain] Site ping failed — tracking not started", res);
+    }
+  })();
+})();

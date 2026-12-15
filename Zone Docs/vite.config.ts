@@ -1,5 +1,9 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+
+const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
 type PortalTarget = 'captain' | 'agent' | 'admin';
 
@@ -42,7 +46,11 @@ function portalHtmlPlugin(target: PortalTarget): Plugin {
   const meta = PORTAL_META[target] ?? PORTAL_META.captain;
   return {
     name: 'portal-html-meta',
-    transformIndexHtml(html) {
+    transformIndexHtml(html, ctx) {
+      const filename = (ctx.filename ?? '').replace(/\\/g, '/');
+      if (!filename.endsWith('/index.html') || filename.includes('/tools/')) {
+        return html;
+      }
       return html
         .replace(/<title>.*?<\/title>/i, `<title>${meta.title}</title>`)
         .replace('</head>', `    ${meta.headTags}\n  </head>`);
@@ -54,6 +62,12 @@ export default defineConfig({
   plugins: [react(), portalHtmlPlugin(portalTarget)],
   build: {
     outDir: process.env.PORTAL_TARGET ? `dist-${portalTarget}` : 'dist',
-    emptyOutDir: true
+    emptyOutDir: true,
+    rollupOptions: {
+      input: {
+        main: path.resolve(rootDir, 'index.html'),
+        daylight: path.resolve(rootDir, 'tools/daylight/index.html')
+      }
+    }
   }
 });
